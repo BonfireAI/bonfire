@@ -37,19 +37,11 @@ from bonfire.models.config import PipelineConfig
 from bonfire.models.envelope import Envelope, ErrorDetail
 from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
+from tests.unit._card_report_sections import _EVERY_CARD_SECTION as _SECTIONS
 
 # ---------------------------------------------------------------------------
 # Mocks
 # ---------------------------------------------------------------------------
-
-
-# Every section of every card, so a checked card of any role accepts the first report.
-_EVERY_CARD_SECTION = (
-    "\n\n## changes\n\n## tests_status\n\n## findings\n\n## open_questions"
-    "\n\n## contract\n\n## tests_added\n\n## summary_line\n\n## resolved"
-    "\n\n## knowledge\n\n## asked\n\n## built\n\n## proven\n\n## open"
-    "\n\n## message\n\n## handoff\n\n## next\n"
-)
 
 
 class _MockBackend:
@@ -65,9 +57,7 @@ class _MockBackend:
             return envelope.with_error(
                 ErrorDetail(error_type="agent", message=f"{envelope.agent_name} failed")
             )
-        return envelope.with_result(
-            f"{envelope.agent_name} done{_EVERY_CARD_SECTION}", cost_usd=0.01
-        )
+        return envelope.with_result(f"{envelope.agent_name} done{_SECTIONS}", cost_usd=0.01)
 
     async def health_check(self) -> bool:
         return True

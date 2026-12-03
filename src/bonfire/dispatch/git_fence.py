@@ -3,10 +3,8 @@
 
 """Git fence: an agent's git or gh command passes only when the fence understands all of it.
 
-Tokenizes the segment the way a shell would, finds the git or gh verb, and allows only
-verbs and forms it names; a refusal says why where a specific rule applies. Standard
-library only: other hooks may load this file by path under a Python without pydantic,
-so the C2 rules come from the sibling ``security_patterns.py``, also loaded by path.
+Standard library only, so hooks can load it by path under a Python without pydantic; the
+C2 rules come from the sibling ``security_patterns.py``, also loaded by path.
 """
 
 from __future__ import annotations
@@ -27,8 +25,7 @@ def _load_c2_rules() -> dict:
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
-    # dataclass resolves its module through sys.modules while it is built.
-    sys.modules[name] = module
+    sys.modules[name] = module  # a dataclass resolves its module here while it is built
     spec.loader.exec_module(module)
     return {r.rule_id[:4]: r for r in module.DEFAULT_DENY_PATTERNS if r.rule_id[:3] == "C2."}
 
@@ -121,15 +118,47 @@ def _deny(rule_id: str) -> _Denial:
     return rule_id, _MESSAGES[rule_id]
 
 
-def _lex(text: str) -> list[tuple[str, str]]:
-    """Shell tokens ``(kind, text)``: word, qword (quoted), sep or redir. ``#`` is plain text.
+# Scanners take the index of the opening character and the word so far, and return the word
+# with the quoted text added and the next index; an open quote raises ValueError. A backslash
+# before a newline adds nothing; inside double quotes it escapes only a quote or a backslash.
+def _escape(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
+    nxt = text[i + 1 : i + 2]
+    return (cur or []) + [nxt] if nxt not in ("", "\n") else cur, i + 2
 
-    Raises ValueError on an unbalanced quote.
-    """
+
+def _single(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
+    j = text.find("'", i + 1)
+    if j < 0:
+        raise ValueError("unbalanced quote")
+    return (cur or []) + [text[i + 1 : j]], j + 1
+
+
+def _double(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
+    buf, j = [], i + 1
+    while j < len(text) and text[j] != '"':
+        j += text[j] == "\\" and text[j + 1 : j + 2] in ('"', "\\")
+        buf.append(text[j])
+        j += 1
+    if j >= len(text):
+        raise ValueError("unbalanced quote")
+    return (cur or []) + ["".join(buf)], j + 1
+
+
+def _redirect_end(text: str, i: int) -> int:
+    i += text[i] == "&"
+    while i < len(text) and text[i] in "<>":
+        i += 1
+    return i + (text[i : i + 1] in ("&", "|") and text[i - 1] in "<>")
+
+
+_QUOTE_SCANNERS = {"\\": _escape, "'": _single, '"': _double}
+
+
+def _lex(text: str) -> list[tuple[str, str]]:
+    """Tokens ``(kind, text)``: word, qword (quoted), sep, redir. ``#`` is plain text."""
     out: list[tuple[str, str]] = []
     cur: list[str] | None = None
-    quoted = False
-    i, n = 0, len(text)
+    quoted, i = False, 0
 
     def flush() -> None:
         nonlocal cur, quoted
@@ -137,48 +166,20 @@ def _lex(text: str) -> list[tuple[str, str]]:
             out.append(("qword" if quoted else "word", "".join(cur)))
             cur, quoted = None, False
 
-    while i < n:
+    while i < len(text):
         c = text[i]
-        if c in " \t\r":
-            flush()
-            i += 1
-        elif c == "\\":
+        if c in _QUOTE_SCANNERS:
             quoted = True
-            i += 1
-            if i < n and text[i] != "\n":
-                cur = (cur or []) + [text[i]]
-            i += 1
-        elif c == "'":
-            quoted = True
-            j = text.find("'", i + 1)
-            if j < 0:
-                raise ValueError("unbalanced quote")
-            cur = (cur or []) + [text[i + 1 : j]]
-            i = j + 1
-        elif c == '"':
-            quoted = True
-            buf, j = [], i + 1
-            while j < n and text[j] != '"':
-                if text[j] == "\\" and text[j + 1 : j + 2] in ('"', "\\"):
-                    j += 1
-                buf.append(text[j])
-                j += 1
-            if j >= n:
-                raise ValueError("unbalanced quote")
-            cur = (cur or []) + ["".join(buf)]
-            i = j + 1
+            cur, i = _QUOTE_SCANNERS[c](text, i, cur)
         elif c in "<>" or (c == "&" and text[i + 1 : i + 2] == ">"):
             if cur is not None and "".join(cur).isdigit():
                 cur = None
             flush()
-            i += c == "&"
-            while i < n and text[i] in "<>":
-                i += 1
-            i += text[i : i + 1] in ("&", "|") and text[i - 1] in "<>"
+            i = _redirect_end(text, i)
             out.append(("redir", ""))
-        elif c in ";&|()\n":
+        elif c in " \t\r;&|()\n":
             flush()
-            out.append(("sep", ""))
+            out += [("sep", "")] * (c not in " \t\r")
             i += 1
         else:
             cur = (cur or []) + [c]
@@ -238,7 +239,6 @@ def _opts(args: list[str]) -> list[str]:
 
 
 def _abbrev(arg: str, full: str, min_len: int) -> bool:
-    """Whether ``arg`` is ``full``, or an abbreviation git would accept."""
     name = arg.split("=", 1)[0]
     return len(name) >= min_len and full.startswith(name)
 
@@ -307,7 +307,7 @@ def _push_denial(args: list[str]) -> _Denial:
 def _stash_sub(args: list[str]) -> str | None:
     """The first non-option argument before any ``--``, past the value of -m."""
     before = args[: args.index("--")] if "--" in args else args
-    pairs = zip(["", *before], before)
+    pairs = zip(["", *before], before, strict=False)
     return next((a for p, a in pairs if a[:1] != "-" and p not in ("-m", "--message")), None)
 
 
@@ -330,7 +330,6 @@ def _c2_denial(verb: str, args: list[str]) -> _Denial | None:
     return None if rule is None else (rule.rule_id, rule.message)
 
 
-# Each form rule says whether the verb's arguments are allowed.
 _BRANCH_LONGS = {"--delete": 4, "--move": 4, "--copy": 4, "--force": 4, "--edit-description": 4}
 _FORM_RULES: dict[str, Callable[[list[str]], bool]] = {
     **dict.fromkeys(
@@ -410,7 +409,8 @@ def _gh_word(args: list[str], start: int) -> tuple[str | None, int, bool]:
 
 def _gh_api_denial(args: list[str]) -> _Denial | None:
     prior = ["", *args]
-    positionals = [a for p, a in zip(prior, args) if a[:1] != "-" and p not in _GH_OPTS_WITH_VALUE]
+    pairs = zip(prior, args, strict=False)
+    positionals = [a for p, a in pairs if a[:1] != "-" and p not in _GH_OPTS_WITH_VALUE]
     graphql_merge = positionals[:1] == ["graphql"] and _GRAPHQL_MERGE.search(" ".join(args))
     if graphql_merge or any(p.split("?")[0].endswith(("/merge", "/merges")) for p in positionals):
         return _deny("GF.7-gh-merge")
@@ -447,7 +447,6 @@ def _gh_denial(args: list[str]) -> _Denial | None:
 
 
 def _names_a_verb(args: list[str], program: str) -> bool:
-    """Whether the word after a run time command word is a git verb name."""
     i = 0
     if program.count("`") % 2:
         i = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))

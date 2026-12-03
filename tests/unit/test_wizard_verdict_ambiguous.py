@@ -285,7 +285,8 @@ async def test_ambiguous_pass_event_after_the_send_back_carries_the_reason() -> 
     assert verdicts == ["block", "pass"], f"expected 'block' then 'pass'; got {verdicts!r}"
     missing = list(events[1].missing)
     assert "verdict ambiguous" in missing, (
-        f"the pass event after an ambiguous send back must carry 'verdict ambiguous'; got {missing!r}"
+        "the pass event after an ambiguous send back must carry 'verdict ambiguous'; "
+        f"got {missing!r}"
     )
 
 

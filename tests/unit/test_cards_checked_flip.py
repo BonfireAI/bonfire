@@ -175,8 +175,10 @@ ____________ ERROR at setup of TestX.test_y ____________
 ------------------------------ Captured log setup ------------------------------
 ERROR    bonfire.git:git.py:12 push refused
 =========================== short test summary info ============================
-ERROR tests/unit/test_publish_path_gate_contract.py::TestTheBranchThatLandsOnDisk::test_the_publisher_still_succeeds - RuntimeError: push refused
-ERROR tests/unit/test_engine_new.py::TestNew::test_errors_only_under_the_switch - KeyError: 'checked'
+ERROR tests/unit/test_publish_path_gate_contract.py::TestTheBranchThatLandsOnDisk::\
+test_the_publisher_still_succeeds - RuntimeError: push refused
+ERROR tests/unit/test_engine_new.py::TestNew::test_errors_only_under_the_switch - \
+KeyError: 'checked'
 ERROR tests/unit/test_broken_module.py
 2 errors, 120 passed in 9.10s
 """

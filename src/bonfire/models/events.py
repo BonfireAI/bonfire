@@ -435,6 +435,23 @@ class CardCeilingApplied(BonfireEvent):
     fault: str = ""
 
 
+class HandsOnChecked(BonfireEvent):
+    """Emitted when a card role's report is checked against its card's sections.
+
+    ``verdict`` is ``pass``, ``block`` (sent back once), ``released`` (second report
+    accepted still short), ``fault`` (the check itself failed; first report kept),
+    ``failed`` (the send back's dispatch failed) or ``unchecked`` (the card's
+    ``hands_on.checked`` is false; nothing was checked).
+    """
+
+    event_type: Literal["card.hands_on"] = "card.hands_on"
+    stage_name: str
+    role: str
+    verdict: str
+    missing: list[str]
+    fault: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Discriminated union — manual, explicit, every type listed
 # ---------------------------------------------------------------------------
@@ -469,7 +486,8 @@ BonfireEventUnion = Annotated[
     | XPRespawn
     | AxiomLoaded
     | SecurityDenied
-    | CardCeilingApplied,
+    | CardCeilingApplied
+    | HandsOnChecked,
     Field(discriminator="event_type"),
 ]
 
@@ -510,4 +528,5 @@ EVENT_REGISTRY: dict[str, type[BonfireEvent]] = {
     "axiom.loaded": AxiomLoaded,
     "security.denial": SecurityDenied,
     "card.ceiling": CardCeilingApplied,
+    "card.hands_on": HandsOnChecked,
 }

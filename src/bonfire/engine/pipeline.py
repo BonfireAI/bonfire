@@ -30,7 +30,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from bonfire.agent.cards import ROLES, CardError, load_card
+from bonfire.agent.cards import ROLES, CardError, load_card, missing_sections
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.dispatch.tool_policy import _GENERIC_TO_GAMIFIED
 from bonfire.engine import factory
@@ -42,6 +42,7 @@ from bonfire.models.envelope import Envelope, ErrorDetail, TaskStatus, accumulat
 from bonfire.models.events import (
     BonfireEvent,
     CardCeilingApplied,
+    HandsOnChecked,
     PipelineCompleted,
     PipelineFailed,
     PipelineStarted,
@@ -66,6 +67,9 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # PipelineResult -- frozen Pydantic model
 # ---------------------------------------------------------------------------
+
+
+_PASTED_REPORT_LIMIT = 20_000  # characters of the first report pasted into a send back
 
 
 class PipelineResult(BaseModel):
@@ -507,9 +511,8 @@ class PipelineEngine:
         caller can fail the stage; any other fault dispatches the policy's tools
         and is recorded on the event.
         """
-        normalized = role.strip().lower() if isinstance(role, str) else ""
-        card_role = normalized if normalized in ROLES else _GENERIC_TO_GAMIFIED.get(normalized)
-        if card_role not in ROLES:
+        card_role = self._card_role(role)
+        if card_role is None:
             return asked
 
         card_tools: list[str] = []
@@ -541,6 +544,105 @@ class PipelineEngine:
             )
         )
         return granted
+
+    @staticmethod
+    def _card_role(role: str) -> str | None:
+        """The card a stage role reads from (generic names normalized), or ``None``."""
+        normalized = role.strip().lower() if isinstance(role, str) else ""
+        card_role = normalized if normalized in ROLES else _GENERIC_TO_GAMIFIED.get(normalized)
+        return card_role if card_role in ROLES else None
+
+    # -- Hands-on check --------------------------------------------------------
+
+    async def _check_hands_on(
+        self,
+        spec: StageSpec,
+        session_id: str,
+        envelope: Envelope,
+        options: DispatchOptions,
+        first: Envelope,
+    ) -> Envelope:
+        """Check a card role's report against its card's sections; send back at most once.
+
+        Only a card with ``hands_on.checked`` true is checked; otherwise one
+        ``unchecked`` event is logged and the first result stands.
+
+        Returns ``first`` when nothing is wrong or the check itself faults. On a short
+        report, dispatches once more outside ``max_iterations`` and returns that result
+        carrying both costs; the second result is accepted whatever it says.
+        """
+        card_role = self._card_role(spec.role)
+        if card_role is None:
+            return first
+
+        async def _emit_check(verdict: str, missing: list[str], fault: str = "") -> None:
+            await self._emit(
+                HandsOnChecked(
+                    session_id=session_id,
+                    sequence=0,
+                    stage_name=spec.name,
+                    role=card_role,
+                    verdict=verdict,
+                    missing=missing,
+                    fault=fault,
+                )
+            )
+
+        try:
+            hands_on = load_card(card_role).hands_on
+            sections = list(hands_on.sections)
+            if not sections:
+                return first
+            if not hands_on.checked:
+                await _emit_check("unchecked", [])
+                return first
+            missing = missing_sections(first.result, sections)
+        except Exception as exc:  # noqa: BLE001 - a broken check never fails a finished stage
+            await _emit_check("fault", [], f"{type(exc).__name__}: {exc}")
+            return first
+
+        if not missing:
+            await _emit_check("pass", [])
+            return first
+
+        await _emit_check("block", missing)
+        ask = (
+            f"Your report is missing: {', '.join(missing)}. "
+            "Send the full report again with each as a heading."
+        )
+        report = first.result
+        if len(report) > _PASTED_REPORT_LIMIT:
+            report = (
+                f"[the report was cut to its last {_PASTED_REPORT_LIMIT} characters]\n"
+                f"{report[-_PASTED_REPORT_LIMIT:]}"
+            )
+        again = envelope.model_copy(update={"task": f"{envelope.task}\n\n{report}\n\n{ask}"})
+        dispatched = await execute_with_retry(
+            self._backend,
+            again,
+            options,
+            max_retries=0,
+            timeout_seconds=None,
+            event_bus=self._bus,
+        )
+        # A backend's artifacts replace the envelope's, so the first dispatch's work
+        # is carried forward, the first's entry winning on a shared name.
+        second = dispatched.envelope.model_copy(
+            update={
+                "cost_usd": first.cost_usd + dispatched.envelope.cost_usd,
+                "artifacts": accumulate_artifacts([first, dispatched.envelope]),
+            }
+        )
+        if second.status == TaskStatus.FAILED:
+            await _emit_check("failed", missing)
+            return second
+        try:
+            still = missing_sections(second.result, sections)
+        except Exception as exc:  # noqa: BLE001
+            await _emit_check("fault", [], f"{type(exc).__name__}: {exc}")
+            return second
+        await _emit_check("released" if still else "pass", still)
+        return second
 
     # -- Stage execution with iteration --------------------------------------
 
@@ -702,6 +804,10 @@ class PipelineEngine:
                     event_bus=self._bus,
                 )
                 result_env = dispatch_result.envelope
+                if result_env.status != TaskStatus.FAILED:
+                    result_env = await self._check_hands_on(
+                        spec, session_id, envelope, options, result_env
+                    )
 
             last_envelope = result_env
             cumulative_iteration_cost += result_env.cost_usd

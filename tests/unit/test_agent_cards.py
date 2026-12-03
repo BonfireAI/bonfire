@@ -348,6 +348,16 @@ def test_malformed_writes_raises_card_error_naming_the_key(
     assert re.search(named, message), f"CardError {message!r} does not match {named!r}"
 
 
+def test_card_with_invalid_utf8_raises_card_error_naming_the_file(tmp_path: Path) -> None:
+    _require_cards()
+    good = f"---\n{_MINIMAL_HEADER}---\n# Scout\n\nBody.\n".encode()
+    (tmp_path / "scout.md").write_bytes(good.replace(b"Body.", b"Body \xff\xfe."))
+    with pytest.raises(CardError) as caught:
+        load_card("scout", tmp_path)
+    message = str(caught.value)
+    assert "scout.md" in message, f"CardError does not name the file: {message!r}"
+
+
 def test_knight_writes_only_the_test_globs() -> None:
     _require_cards()
     writes = load_card("knight").writes

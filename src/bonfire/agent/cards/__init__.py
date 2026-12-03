@@ -12,6 +12,7 @@ neither. Every ``CardError`` names the file and quotes the key.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -28,6 +29,7 @@ __all__ = [
     "Writes",
     "load_card",
     "load_cards",
+    "missing_sections",
     "render_prompt",
 ]
 
@@ -216,9 +218,26 @@ def load_card(role: str, folder: Path | None = None) -> Card:
     where = resources.files(__package__).joinpath(name) if folder is None else Path(folder) / name
     try:
         source = where.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
         raise CardError(f"{name}: cannot be read: {exc}") from exc
     return _parse(name, role, source)
+
+
+def _section_pattern(name: str) -> re.Pattern[str]:
+    words = r"[_\- ]".join(re.escape(w) for w in re.split(r"[_\- ]", name.strip()) if w)
+    wrap = r"(?:\*\*|`)"
+    bullet = r"(?:(?:[-*+]|\d+[.)])[ \t]+)?"
+    # A heading may go on after the name; a bold name or a label must fill the line or
+    # carry a colon, so a word inside a sentence never counts.
+    heading = rf"[ \t]*#{{1,6}}[ \t]+{bullet}{wrap}?{words}(?!\w).*"
+    alone = rf"[ \t]*{bullet}{wrap}{words}{wrap}[ \t]*"
+    label = rf"[ \t]*{bullet}{wrap}?{words}[ \t]*(?:{wrap}[ \t]*)?:.*"
+    return re.compile(rf"^(?:{heading}|{alone}|{label})$", re.IGNORECASE | re.MULTILINE)
+
+
+def missing_sections(report: str, sections: Sequence[str]) -> list[str]:
+    """The ``sections`` a report does not name as a heading or label, in card order."""
+    return [s for s in sections if _section_pattern(s).search(report) is None]
 
 
 def load_cards(folder: Path | None = None) -> dict[str, Card]:

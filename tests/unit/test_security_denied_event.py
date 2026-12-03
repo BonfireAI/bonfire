@@ -296,7 +296,7 @@ class TestEventCountDelta:
             "axiom.loaded",
         }
     )
-    _ADDED_LATER = frozenset({"card.ceiling"})
+    _ADDED_LATER = frozenset({"card.ceiling", "card.hands_on"})
 
     def test_registry_has_29_entries(self):
         assert len(self._PREEXISTING) == 28, "the pre-BON-338 literal must list 28 events"

@@ -480,17 +480,23 @@ class TestAxiomEvents:
 
 
 class TestEventCount:
-    """30 concrete events: BON-338 added SecurityDenied, the card ceiling CardCeilingApplied."""
+    """31 concrete events: BON-338 added SecurityDenied, the cards CardCeilingApplied and
+    HandsOnChecked."""
 
     def test_registry_has_28_events(self):
-        assert len(EVENT_REGISTRY) == 30, (
-            f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}; expected 30 with 'card.ceiling'"
+        assert len(EVENT_REGISTRY) == 31, (
+            f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}; expected 31 with 'card.hands_on'"
         )
 
     def test_registry_maps_card_ceiling_to_its_class(self):
         cls = EVENT_REGISTRY.get("card.ceiling")
         assert cls is not None, "EVENT_REGISTRY has no 'card.ceiling' entry"
         assert cls.__name__ == "CardCeilingApplied"
+
+    def test_registry_maps_card_hands_on_to_its_class(self):
+        cls = EVENT_REGISTRY.get("card.hands_on")
+        assert cls is not None, "EVENT_REGISTRY has no 'card.hands_on' entry"
+        assert cls.__name__ == "HandsOnChecked"
 
     def test_registry_keys_match_event_types(self):
         for key, cls in EVENT_REGISTRY.items():
@@ -537,17 +543,17 @@ class TestEventCount:
         assert counts["xp"] == 3
         assert counts["axiom"] == 1
         assert counts["security"] == 1
-        assert counts.get("card") == 1
+        assert counts.get("card") == 2
 
 
 class TestEventUnion:
-    """BonfireEventUnion is a discriminated union over all 30 event types."""
+    """BonfireEventUnion is a discriminated union over all 31 event types."""
 
     def test_union_has_28_members(self):
         # BonfireEventUnion is Annotated[Union[...], Field(discriminator=...)]
         # Access the underlying union via __args__[0].__args__
         members = BonfireEventUnion.__args__[0].__args__
-        assert len(members) == 30
+        assert len(members) == 31
 
     def test_union_members_all_unique_event_types(self):
         members = BonfireEventUnion.__args__[0].__args__
@@ -555,8 +561,9 @@ class TestEventUnion:
         for m in members:
             instance = m(**_minimal_kwargs(m))
             types_seen.add(instance.event_type)
-        assert len(types_seen) == 30
+        assert len(types_seen) == 31
         assert "card.ceiling" in types_seen
+        assert "card.hands_on" in types_seen
 
     def test_event_adapter_validates_python_dict(self):
         data = {
@@ -690,6 +697,18 @@ def _minimal_kwargs(cls: type[BonfireEvent]) -> dict:
             "asked": ["Bash", "Read"],
             "granted": ["Read"],
             "dropped": ["Bash"],
+            "fault": "",
+        }
+    except ImportError:
+        pass
+    try:
+        from bonfire.models.events import HandsOnChecked as _HO  # type: ignore[import]
+
+        per_class[_HO] = {
+            "stage_name": "s",
+            "role": "knight",
+            "verdict": "pass",
+            "missing": [],
             "fault": "",
         }
     except ImportError:

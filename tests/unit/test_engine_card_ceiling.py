@@ -5,14 +5,16 @@
 
 The pipeline's ``ToolPolicy`` may narrow a card role below its card, never widen it.
 Every dispatch of a card role emits ``card.ceiling``. A card that fails to load stops
-its own stage before dispatch; any other fault in the ceiling dispatches the policy's
-tools and says so on the event.
+its own stage before dispatch; any other fault in the ceiling fails closed: it leaves
+the ceiling, the dispatch runner fails the stage naming the exception type, and the
+inner backend is never called.
 
 Seam this file assumes (the test writer's choice, not the contract's): since piece 3
 the ceiling lives in ``bonfire.dispatch.card_ceiling``, and the engine is handed a
-backend wrapped by its ``wrap_backend``, as composition hands it. The card is read
-through ``bonfire.agent.cards.load_card`` at dispatch time, so patching that name, or
-the same name in ``bonfire.dispatch.card_ceiling``, reaches it.
+backend wrapped by its ``wrap_backend``, as composition hands it. The ceiling reads the
+card through the name ``load_card`` in ``bonfire.dispatch.card_ceiling``, so the fault
+tests patch that name alone: the engine's run start check reads the package attribute and
+is tested in test_engine_card_ceiling_limits.py.
 """
 
 from __future__ import annotations
@@ -100,9 +102,9 @@ def _one(events: list[BonfireEvent]) -> Any:
     return events[0]
 
 
-def _patch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
-    monkeypatch.setattr("bonfire.agent.cards.load_card", fake)
-    monkeypatch.setattr("bonfire.dispatch.card_ceiling.load_card", fake, raising=False)
+def _patch_dispatch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
+    """Reach the dispatch ceiling alone, leaving the run-start check its real card."""
+    monkeypatch.setattr("bonfire.dispatch.card_ceiling.load_card", fake)
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +206,7 @@ async def test_default_policy_grants_todays_floor(role: str, floor: list[str]) -
 
 
 # ---------------------------------------------------------------------------
-# Faults: a broken card stops its stage; a ceiling bug never blocks
+# Faults: a broken card stops its stage; a ceiling bug fails closed
 # ---------------------------------------------------------------------------
 
 
@@ -228,7 +230,7 @@ async def test_broken_knight_card_fails_the_stage_before_dispatch(
     def _from_folder(role: str, folder_arg: Path | None = None) -> Any:
         return real(role, folder)
 
-    _patch_load_card(monkeypatch, _from_folder)
+    _patch_dispatch_load_card(monkeypatch, _from_folder)
     result, backend, _ = await _run("knight", _Policy(["Read"]))
     assert backend.calls == [], "a knight with a broken card was dispatched"
     assert result.success is False
@@ -236,21 +238,27 @@ async def test_broken_knight_card_fails_the_stage_before_dispatch(
     assert "knight.md" in result.error, f"the error does not name the card: {result.error!r}"
 
 
-async def test_ceiling_bug_dispatches_policy_tools_and_reports_the_fault(
+async def test_ceiling_bug_fails_the_stage_naming_the_exception_and_never_dispatches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _bug(role: str, folder: Path | None = None) -> Any:
         raise RuntimeError("ceiling bug")
 
-    _patch_load_card(monkeypatch, _bug)
+    _patch_dispatch_load_card(monkeypatch, _bug)
     result, backend, events = await _run("knight", _Policy(["Bash", "Read"]))
-    assert result.success is True
-    assert backend.calls[0][1].tools == ["Bash", "Read"]
-    event = _one(events)
-    assert "RuntimeError" in event.fault, f"fault does not name the exception: {event.fault!r}"
-    assert list(event.asked) == ["Bash", "Read"]
-    assert list(event.granted) == ["Bash", "Read"]
-    assert list(event.dropped) == []
+    assert backend.calls == [], (
+        f"a faulted ceiling dispatched the knight with {backend.calls[0][1].tools!r}: "
+        "the ceiling failed open"
+    )
+    assert result.success is False, "a faulted ceiling let the stage pass"
+    assert result.failed_stage == "s1", f"the stage did not fail: {result.error!r}"
+    error = result.stages["s1"].error
+    assert error is not None, "the failed stage carries no error"
+    assert error.error_type == "RuntimeError", (
+        f"the failed envelope does not name the exception type: {error.error_type!r}"
+    )
+    assert "ceiling bug" in (result.error or ""), f"the error lost the message: {result.error!r}"
+    assert events == [], "a faulted ceiling still reported tools it never decided on"
 
 
 # ---------------------------------------------------------------------------

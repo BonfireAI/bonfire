@@ -17,7 +17,7 @@ It does not judge the rules. A file declaring ``sandbox.enabled = false`` is
 loaded and carried faithfully, because the composer and the gate must be
 different things: a composer that silently corrected a weak rule would make the
 gate unable to see the weakness, and the gate is the only part anyone trusts.
-:func:`agent_option_kwargs` reports; ``dispatch-rules-check.sh`` judges.
+:func:`agent_option_kwargs` reports; a gate outside this module judges.
 
 The tier the caller must not misdescribe
 ----------------------------------------

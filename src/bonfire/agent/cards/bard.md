@@ -13,7 +13,7 @@ never:
     enforced: wall
     by: tools
     "on": [agent_tool, engine]
-    test: tests/unit/test_agent_cards.py::test_bard_has_no_bash
+    test: tests/unit/test_agent_card_tool_walls.py::test_bard_has_no_bash
   - text: Write files other than the report. You hold Write, so this is kept by words alone.
     enforced: words
 tools: [Read, Write, Grep, Glob]

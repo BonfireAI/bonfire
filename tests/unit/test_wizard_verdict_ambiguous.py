@@ -23,7 +23,7 @@ back always keeps the engine's existing full report ask, and for an ambiguous ve
 the new sentence follows it after one space; every hand-on event for the stage after
 an ambiguous first report carries "verdict ambiguous" in its missing list; lines are
 split on "\\n" only, a carriage return removed first. The full report ask below is
-the engine's wording at the time of writing, read from ``_check_hands_on``.
+the engine's wording at the time of writing, read from ``check_hands_on``.
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def _wizard_card_checked(monkeypatch: pytest.MonkeyPatch) -> None:
         return dataclasses.replace(card, hands_on=dataclasses.replace(card.hands_on, checked=True))
 
     monkeypatch.setattr("bonfire.agent.cards.load_card", _load)
-    monkeypatch.setattr("bonfire.engine.pipeline.load_card", _load, raising=False)
+    monkeypatch.setattr("bonfire.engine.hands_on.load_card", _load)
 
 
 async def _run(replies: list[Any]) -> tuple[_Backend, list[BonfireEvent]]:

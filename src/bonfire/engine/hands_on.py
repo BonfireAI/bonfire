@@ -127,8 +127,11 @@ async def check_hands_on(
     Returns ``first`` when nothing is wrong. On a short report, dispatches once more
     outside ``max_iterations`` and returns that result carrying both costs; the second
     result is accepted whatever it says. A ``CardError`` in either check returns the
-    report's envelope failed.
+    report's envelope failed. A failed dispatch is returned unchanged, never checked.
     """
+    if first.status == TaskStatus.FAILED:
+        return first
+
     card_role = _card_role(spec.role)
     if card_role is None:
         return first

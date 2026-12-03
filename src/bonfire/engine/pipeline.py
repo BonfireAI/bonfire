@@ -28,8 +28,6 @@ from graphlib import TopologicalSorter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
@@ -38,6 +36,7 @@ from bonfire.engine.context import ContextBuilder
 from bonfire.engine.gates import UnknownGateError
 from bonfire.engine.hands_on import check_hands_on
 from bonfire.engine.model_resolver import resolve_dispatch_model
+from bonfire.engine.pipeline_result import PipelineResult
 from bonfire.models.envelope import Envelope, ErrorDetail, TaskStatus, accumulate_artifacts
 from bonfire.models.events import (
     BonfireEvent,
@@ -60,26 +59,6 @@ if TYPE_CHECKING:
     from bonfire.events.bus import EventBus
     from bonfire.models.config import BonfireSettings, PipelineConfig
     from bonfire.protocols import AgentBackend, QualityGate, StageHandler
-
-
-# ---------------------------------------------------------------------------
-# PipelineResult -- frozen Pydantic model
-# ---------------------------------------------------------------------------
-
-
-class PipelineResult(BaseModel):
-    """Immutable result of a full pipeline run."""
-
-    model_config = ConfigDict(frozen=True)
-
-    success: bool
-    session_id: str
-    stages: dict[str, Envelope] = Field(default_factory=dict)
-    total_cost_usd: float = 0.0
-    duration_seconds: float = 0.0
-    error: str = ""
-    failed_stage: str = ""
-    gate_failure: GateResult | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -638,17 +617,16 @@ class PipelineEngine:
                     event_bus=self._bus,
                 )
                 result_env = dispatch_result.envelope
-                if result_env.status != TaskStatus.FAILED:
-                    result_env = await check_hands_on(
-                        self._emit,
-                        self._backend,
-                        self._bus,
-                        spec,
-                        session_id,
-                        envelope,
-                        options,
-                        result_env,
-                    )
+                result_env = await check_hands_on(
+                    self._emit,
+                    self._backend,
+                    self._bus,
+                    spec,
+                    session_id,
+                    envelope,
+                    options,
+                    result_env,
+                )
 
             last_envelope = result_env
             cumulative_iteration_cost += result_env.cost_usd

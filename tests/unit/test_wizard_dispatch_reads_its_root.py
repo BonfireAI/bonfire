@@ -10,9 +10,13 @@ read a single file of the tree it was asked to review.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from bonfire.dispatch.sdk_backend import DISPATCH_RULES_ENV, ClaudeSDKBackend
 from bonfire.dispatch.security_hooks import build_preexec_hook
 from bonfire.handlers.wizard import WizardHandler
 from bonfire.models.config import PipelineConfig
@@ -113,6 +117,61 @@ def test_reviewer_is_still_denied_a_file_outside_its_project_root(
     options = _dispatched_options(tmp_path)
     assert _denied(_read(options, outside)), (
         f"a Read of {outside}, outside the project root {tmp_path}, was allowed"
+    )
+
+
+def test_the_hook_the_sdk_backend_installs_contains_reads_to_the_project_root(
+    tmp_path: Path, tmp_path_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Through the real backend: its own cwd-to-project_root handoff is under test.
+    built: list[dict[str, Any]] = []
+
+    class _RecordedOptions:
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(kwargs)
+
+    async def _query(*, prompt: str = "", options: Any = None) -> AsyncIterator[None]:
+        if False:  # pragma: no cover
+            yield None
+
+    monkeypatch.delenv(DISPATCH_RULES_ENV, raising=False)
+    monkeypatch.setattr("bonfire.dispatch.sdk_backend.ClaudeAgentOptions", _RecordedOptions)
+    monkeypatch.setattr("bonfire.dispatch.sdk_backend.query", _query)
+    inside = tmp_path / "src" / "a.py"
+    inside.parent.mkdir()
+    inside.write_text("x = 1\n")
+    outside = tmp_path_factory.mktemp("outside") / "secret.txt"
+    outside.write_text("not for a remote model\n")
+
+    handler = WizardHandler(
+        github_client=_QuietGH(),
+        backend=ClaudeSDKBackend(),
+        config=PipelineConfig(tier="pro", model="claude-opus-4-7", max_budget_usd=5.0),
+        project_root=tmp_path,
+    )
+    stage = StageSpec(name="wizard", agent_name="wizard", role="reviewer")
+    envelope = Envelope(task="Review PR", metadata={META_PR_NUMBER: "1"})
+    asyncio.run(handler.handle(stage, envelope, {}))
+    assert len(built) == 1, f"the SDK backend built {len(built)} options objects; expected one"
+    hooks = built[0].get("hooks")
+    assert hooks is not None, "the SDK backend installed no hooks on the reviewer's dispatch"
+    hook = hooks["PreToolUse"][0].hooks[0]
+
+    def read(path: Path) -> dict:
+        event = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": str(path)},
+        }
+        return asyncio.run(hook(event, "tool-use-id", {}))
+
+    allowed = read(inside)
+    assert not _denied(allowed), (
+        f"the installed hook denied a Read of {inside} inside the project root "
+        f"(options cwd={built[0].get('cwd')!r}): {allowed}"
+    )
+    assert _denied(read(outside)), (
+        f"the installed hook allowed a Read of {outside}, outside the project root {tmp_path}"
     )
 
 

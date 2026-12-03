@@ -442,8 +442,8 @@ def test_only_scout_sage_and_bard_are_create_only(role: str) -> None:
 
 def test_the_sage_card_and_the_pending_ruling_agree() -> None:
     """The sage card is create only, and the engine still keeps the sage correction stage's
-    Edit as a pending allowance. The card's wall is the Agent tool path, where the sage
-    holds no Edit; the engine question is pending a decision on whether a judge may edit.
+    Edit as a pending allowance. The card claims no Edit wall: Edit is words until its
+    removal lands; the engine question is pending a decision on whether a judge may edit.
     Neither overrides the other silently."""
     _require_cards()
     from bonfire.dispatch.card_ceiling import PENDING_RULING

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,16 @@ class _FakeGitWorkflow:
 
     async def push(self, *, remote: str = "origin", branch: str | None = None) -> None:
         self.log.append("push")
+
+
+class _UnreadableCommit(_FakeGitWorkflow):
+    """The commit lands but its sha cannot be read back."""
+
+    async def commit(self, message: str, *, paths: list[str] | None = None) -> str:
+        from bonfire.git.workflow import CommitUnreadableError
+
+        self.log.append("commit")
+        raise CommitUnreadableError("git rev-parse failed (exit 128)")
 
 
 class _FakeGitHub:
@@ -184,13 +195,6 @@ async def test_r5_a_commit_whose_sha_cannot_be_read_raises_commit_unreadable(
 
 @pytest.mark.asyncio
 async def test_r6_an_unreadable_commit_is_still_logged_and_not_pushed() -> None:
-    from bonfire.git.workflow import CommitUnreadableError
-
-    class _UnreadableCommit(_FakeGitWorkflow):
-        async def commit(self, message: str, *, paths: list[str] | None = None) -> str:
-            self.log.append("commit")
-            raise CommitUnreadableError("git rev-parse failed (exit 128)")
-
     log: list[Any] = []
     envelope = _envelope()
     result = await _bard(_UnreadableCommit(log, commit_sha=_COMMIT_SHA), _Bus(log)).handle(
@@ -227,3 +231,74 @@ async def test_r7_a_cancel_after_the_commit_keeps_its_log_entry() -> None:
         await task
 
     assert len(_commit_events(log)) == 1
+
+
+# R8 to R10: a bus that is absent or down never leaves a commit unlogged.
+
+
+class _DownBus:
+    async def emit(self, event: Any) -> None:
+        raise RuntimeError("bus down")
+
+
+def _error_records(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "bonfire.handlers.bard" and r.levelno >= logging.ERROR
+    ]
+
+
+def test_r8_bard_with_event_bus_none_is_refused() -> None:
+    from bonfire.handlers.bard import BardHandler
+
+    with pytest.raises(TypeError):
+        BardHandler(
+            git_workflow=_FakeGitWorkflow([], commit_sha=_COMMIT_SHA),
+            github_client=_FakeGitHub(),
+            event_bus=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_r9_a_bus_that_fails_leaves_an_error_record_naming_the_sha(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="bonfire.handlers.bard")
+    log: list[Any] = []
+
+    result = await _bard(_FakeGitWorkflow(log, commit_sha=_COMMIT_SHA), _DownBus()).handle(
+        _stage(), _envelope(), {}
+    )
+
+    records = _error_records(caplog)
+    assert any(_COMMIT_SHA in m and "emit" in m.lower() for m in records), (
+        f"no ERROR record from bonfire.handlers.bard names {_COMMIT_SHA} and the failed emit: "
+        f"{records}"
+    )
+    assert result.status == TaskStatus.FAILED
+    assert "push" not in log
+
+
+@pytest.mark.asyncio
+async def test_r10_a_bus_that_fails_on_an_unreadable_commit_keeps_the_commit_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR, logger="bonfire.handlers.bard")
+    log: list[Any] = []
+
+    result = await _bard(_UnreadableCommit(log, commit_sha=_COMMIT_SHA), _DownBus()).handle(
+        _stage(), _envelope(), {}
+    )
+
+    records = _error_records(caplog)
+    assert any("unknown" in m and "emit" in m.lower() for m in records), (
+        f"no ERROR record from bonfire.handlers.bard names sha 'unknown' and the failed emit: "
+        f"{records}"
+    )
+    assert result.status == TaskStatus.FAILED
+    assert result.error is not None
+    assert result.error.error_type == "CommitUnreadableError", (
+        "the bus failure must not replace the commit's own error"
+    )
+    assert "push" not in log

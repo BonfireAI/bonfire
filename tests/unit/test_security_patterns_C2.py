@@ -132,7 +132,6 @@ class TestC2_3_GitPushForce:
     @pytest.mark.parametrize(
         "cmd",
         [
-            "git push --force-with-lease origin feature",
             "git push origin main",
             "git push",
         ],
@@ -140,6 +139,13 @@ class TestC2_3_GitPushForce:
     def test_false_positive(self, cmd: str):
         rule = _find("C2.3-git-push-force")
         assert rule.pattern.search(cmd) is None
+
+    # Denied since 2026-12-02: never a force push, lease included.
+    def test_force_with_lease_denied(self):
+        from bonfire.dispatch.git_fence import git_denial
+
+        hit = git_denial("git push --force-with-lease origin feature")
+        assert hit is not None and hit[0] == "GF.4-push-force", hit
 
 
 class TestC2_4_GitBranchDeleteForce:

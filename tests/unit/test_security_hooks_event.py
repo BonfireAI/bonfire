@@ -128,7 +128,6 @@ class TestAllowDoesNotEmit:
             "ls -la",
             "pytest tests/",
             "rm -rf node_modules",
-            "git push --force-with-lease origin feat",
             "date",
             "pwd",
             "python script.py",
@@ -140,6 +139,17 @@ class TestAllowDoesNotEmit:
         assert bus.events == [], (
             f"Safe command {cmd!r} MUST NOT emit SecurityDenied — would flood bus."
         )
+
+    # Denied since 2026-12-02: never a force push, lease included.
+    @pytest.mark.asyncio
+    async def test_force_with_lease_denied_and_emits(self):
+        from bonfire.models.events import SecurityDenied
+
+        bus = _CollectingBus()
+        result = await _run_with_bus("git push --force-with-lease origin feat", bus)
+        assert result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", result
+        denials = [e for e in bus.events if isinstance(e, SecurityDenied)]
+        assert [e.pattern_id for e in denials] == ["GF.4-push-force"]
 
     @pytest.mark.asyncio
     async def test_non_bash_tool_no_event(self):

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bonfire.dispatch.git_fence import git_denial
 from bonfire.dispatch.security_patterns import (
     DEFAULT_DENY_PATTERNS,
     DEFAULT_WARN_PATTERNS,
@@ -1310,6 +1311,26 @@ def build_preexec_hook(  # noqa: C901,PLR0915
                         ),
                     )
                 return _deny_envelope(reason)
+
+            # The git fence runs before the prefilter: ``gh`` and the git global
+            # options are not prefilter keywords.
+            for seg in segments:
+                fence_hit = git_denial(seg)
+                if fence_hit is not None:
+                    rule_id, message = fence_hit
+                    if emit:
+                        await _safe_emit(
+                            bus,
+                            SecurityDenied(
+                                session_id=sid,
+                                sequence=0,
+                                tool_name=tool_name,
+                                reason=message,
+                                pattern_id=rule_id,
+                                agent_name=aname,
+                            ),
+                        )
+                    return _deny_envelope(message)
 
             # Prefilter skips the expensive regex pool unless the command
             # carries a "dangerous-looking" token OR the user supplied

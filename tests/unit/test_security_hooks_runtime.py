@@ -121,7 +121,8 @@ class TestConcurrentDifferentHooks:
         assert bus1.events[0].agent_name == "A"
         assert bus2.events[0].agent_name == "B"
         assert bus1.events[0].pattern_id.startswith("C1.")
-        assert bus2.events[0].pattern_id.startswith("C2.")
+        # GF.4 since 2026-12-02: the git fence judges before the catalogue.
+        assert bus2.events[0].pattern_id == "GF.4-push-force"
 
 
 # ---------------------------------------------------------------------------

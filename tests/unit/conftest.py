@@ -53,6 +53,14 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+@pytest.fixture()
+def bard_stage():
+    """Canonical Publisher stage (file-stem: bard)."""
+    from bonfire.models.plan import StageSpec
+
+    return StageSpec(name="bard", agent_name="pr-creator", role="publisher")
+
+
 @pytest.fixture
 def correction_repo(tmp_path: Path) -> Path:
     """A real git repository with one commit of ``src/pkg/mod.py`` and ``tests/test_mod.py``."""

@@ -10,6 +10,7 @@ and hand what passes to bard as ``file_modified`` artifacts.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -348,6 +349,68 @@ async def test_c14_a_plain_folder_is_unobservable(tmp_path: Path, knight_edits: 
     assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "tree_unobservable"
     assert result.metadata.get(META_CORRECTION_ESCALATED) is True
     assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_g1_a_renamed_test_file_hands_on_both_paths(correction_repo: Path) -> None:
+    renamed = "tests/test_renamed.py"
+
+    def rename(repo: Path, *_: str) -> None:
+        old = repo / _TEST_FILE
+        (repo / renamed).write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+        old.unlink()
+
+    result, bus, _ = await _run(_Knight(correction_repo, rename), correction_repo)
+
+    assert sorted(_files(result)) == [(_TEST_FILE, "file_modified"), (renamed, "file_modified")]
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == (
+        "handed_on",
+        [_TEST_FILE, renamed],
+        [],
+    )
+
+
+@pytest.mark.asyncio
+async def test_g2_an_unstaged_change_listed_first_keeps_its_first_character(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_STRAY_PATHS
+
+    knight_edits(correction_repo, _SRC_FILE)  # the warrior's work, modified and unstaged
+    listed = subprocess.run(
+        ("git", "status", "--porcelain", "-z"),
+        cwd=correction_repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert listed.startswith(f" M {_SRC_FILE}\0"), f"precondition: git lists {listed!r} first"
+
+    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, _TEST_FILE), correction_repo)
+
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [_TEST_FILE], [])
+    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) in (None, [])
+    assert _files(result) == [(_TEST_FILE, "file_modified")]
+    shifted = {_SRC_FILE[1:], _TEST_FILE[1:]}
+    named: list[str] = []
+    for value in result.metadata.values():
+        named.extend(value if isinstance(value, list) else [value])
+    misread = sorted(v for v in named if isinstance(v, str) and v in shifted)
+    assert misread == [], f"a path lost its first character: {misread}"
+
+
+@pytest.mark.asyncio
+async def test_g3_a_path_with_a_space_is_handed_on_by_its_exact_name(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    spaced = "tests/test a.py"
+    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, spaced), correction_repo)
+
+    assert _files(result) == [(spaced, "file_modified")]
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [spaced], [])
 
 
 @pytest.mark.asyncio

@@ -29,7 +29,9 @@ hardcodes the gamified name in code.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +49,8 @@ if TYPE_CHECKING:
     from bonfire.models.config import PipelineConfig
     from bonfire.models.envelope import Envelope
     from bonfire.models.plan import StageSpec
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Module-level role binding (generic-vocabulary discipline)
@@ -185,18 +189,24 @@ class BardHandler:
         # handler body: it is held so future policy (retry caps, PR
         # templating) can read it without a constructor churn.
         self._config = config
+        if event_bus is None:
+            raise TypeError("BardHandler needs an event_bus; a commit must never land unlogged")
         self._event_bus = event_bus
 
     async def _announce_commit(self, envelope: Envelope, sha: str) -> None:
         """Log the commit on the bus; ``sha`` is ``"unknown"`` when it cannot be read."""
-        await self._event_bus.emit(
-            GitCommitCreated(
-                session_id=envelope.envelope_id,
-                sequence=0,
-                sha=sha,
-                message=envelope.task,
+        try:
+            await self._event_bus.emit(
+                GitCommitCreated(
+                    session_id=envelope.envelope_id,
+                    sequence=0,
+                    sha=sha,
+                    message=envelope.task,
+                )
             )
-        )
+        except Exception:
+            logger.exception("could not emit the commit event for commit %s", sha)
+            raise
 
     async def _create_branch(self, branch_name: str) -> str | None:
         """Create *branch_name*; ``None`` reports an "already exists" collision.
@@ -284,7 +294,8 @@ class BardHandler:
                 )
             except CommitUnreadableError:
                 # The commit landed; log it, then fail without pushing.
-                await self._announce_commit(envelope, "unknown")
+                with contextlib.suppress(Exception):  # logged by _announce_commit
+                    await self._announce_commit(envelope, "unknown")
                 raise
 
             # 7. Post-commit assert: did the commit actually introduce a diff?

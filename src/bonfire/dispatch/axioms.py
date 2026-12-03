@@ -48,6 +48,7 @@ against the instruction it was given.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import Any
 
 from bonfire.agent.tiers import GAMIFIED_TO_GENERIC
@@ -138,7 +139,7 @@ def _load_role_block(generic_role: str, project_root: str | None) -> str | None:
         return None
     try:
         compiler = (
-            PromptCompiler(project_root=project_root)
+            PromptCompiler(project_root=Path(project_root))
             if project_root is not None
             else PromptCompiler()
         )

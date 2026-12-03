@@ -79,6 +79,38 @@ class TestComposition:
         assert prompt.index(AXIOMS.strip()) < prompt.index("Test Agent")
 
 
+class TestAProjectRootGivenAsAString:
+    """``compose_system_prompt`` takes ``project_root`` as a ``str``; the compiler is
+    typed ``Path | None``. A project identity block must still be found, because a
+    broad except below the compiler call would turn any failure into "no block".
+
+    The prover resolves to ``verifier``, which has no packaged template, so a block
+    found here can only have come from the project root.
+    """
+
+    _MARKER = "Project verifier identity, loaded from a str root."
+
+    def _tree(self, tmp_path):
+        block = tmp_path / "agents" / "verifier" / "identity_block.md"
+        block.parent.mkdir(parents=True)
+        block.write_text(f"# Verifier\n\n{self._MARKER}\n", encoding="utf-8")
+        return str(tmp_path)
+
+    def test_the_project_block_is_found(self, tmp_path):
+        root = self._tree(tmp_path)
+        assert isinstance(root, str)
+        _, prov = compose_system_prompt("prover", project_root=root)
+        assert prov["role_block_found"] is True, (
+            f"a str project_root {root!r} with agents/verifier/identity_block.md "
+            "composed with no role block"
+        )
+
+    def test_the_project_block_text_reaches_the_prompt(self, tmp_path):
+        prompt, _ = compose_system_prompt("prover", project_root=self._tree(tmp_path))
+        assert self._MARKER in prompt, "the project identity block's text is not in the prompt"
+        assert prompt.index(AXIOMS.strip()) < prompt.index(self._MARKER)
+
+
 class TestItReachesTheRealOptionsClass:
     def test_the_composed_prompt_is_accepted_as_a_system_prompt(self):
         from claude_agent_sdk import ClaudeAgentOptions

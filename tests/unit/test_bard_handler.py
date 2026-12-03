@@ -1149,7 +1149,12 @@ class TestFailedPathEnumIdentity:
 
 
 class TestNegativeDriftGuards:
-    """Bard is NOT an LLM caller; no EventBus wiring."""
+    """Bard is NOT an LLM caller. It holds a bus only to announce its commit.
+
+    Every commit is an event (ruled 2026-12-03), so bard accepts ``event_bus`` and
+    emits ``GitCommitCreated``; it emits nothing else, and no ``Dispatch*`` event,
+    because it calls no model.
+    """
 
     def test_module_does_not_import_execute_with_retry(self) -> None:
         import bonfire.handlers.bard as bard_mod
@@ -1167,15 +1172,36 @@ class TestNegativeDriftGuards:
             "BardHandler must not construct DispatchOptions — it is not an LLM caller."
         )
 
-    def test_handler_has_no_event_bus_attribute(self) -> None:
-        """BardHandler must not hold an _event_bus attribute."""
-        handler = BardHandler(git_workflow=AsyncMock(), github_client=MockGitHubClient())
-        assert not hasattr(handler, "_event_bus")
-
-    def test_init_does_not_accept_event_bus_kwarg(self) -> None:
-        """BardHandler.__init__ signature excludes event_bus."""
+    def test_init_accepts_event_bus_kwarg(self) -> None:
+        """BardHandler.__init__ takes event_bus, so it can announce its commit."""
         sig = inspect.signature(BardHandler.__init__)
-        assert "event_bus" not in sig.parameters
+        assert "event_bus" in sig.parameters
+
+    @pytest.mark.asyncio
+    async def test_bard_emits_only_its_commit_event(
+        self,
+        bard_stage: StageSpec,
+        git_workflow: AsyncMock,
+        github_client,
+    ) -> None:
+        """On a successful handle, every event bard emits is a GitCommitCreated."""
+        from bonfire.models.events import GitCommitCreated
+
+        emitted: list[Any] = []
+
+        class _RecordingBus:
+            async def emit(self, event: Any) -> None:
+                emitted.append(event)
+
+        handler = BardHandler(
+            git_workflow=git_workflow, github_client=github_client, event_bus=_RecordingBus()
+        )
+        result = await handler.handle(bard_stage, _make_envelope("happy"), {})
+
+        assert result.status is TaskStatus.COMPLETED
+        assert emitted, "bard emitted nothing; its commit must be announced"
+        others = [type(e).__name__ for e in emitted if not isinstance(e, GitCommitCreated)]
+        assert others == [], f"bard calls no model, yet it emitted {others}"
 
     def test_module_does_not_import_event_bus(self) -> None:
         import bonfire.handlers.bard as bard_mod

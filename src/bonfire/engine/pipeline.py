@@ -872,6 +872,11 @@ class PipelineEngine:
         completed[target_spec.name] = bounce_env
         return bounce_env, bounce_cost
 
+    @staticmethod
+    def _bounce_budget_spent(plan: WorkflowPlan, spent: float) -> str | None:
+        """``"budget_usd=N"`` when ``spent`` has reached the plan budget, else ``None``."""
+        return f"budget_usd={plan.budget_usd:.2f}" if spent >= plan.budget_usd else None
+
     async def _handle_bounce(
         self,
         plan: WorkflowPlan,
@@ -904,8 +909,8 @@ class PipelineEngine:
         target's own execution failed (so the emitted ``PipelineFailed`` event can
         identify which handler died); ``None`` on every other branch.
         ``last_failure`` is the latest failed gate result. ``cap`` is
-        ``"max_bounces=N"`` or ``"max_bounces_total=N"`` when a cap stopped the
-        run, else ``None``.
+        ``"max_bounces=N"``, ``"max_bounces_total=N"`` or ``"budget_usd=N"`` (spend
+        reached the budget before a dispatch) when a cap stopped the run, else ``None``.
 
         Earlier versions returned ``(None, cost_delta)`` and the
         bounce-target's identity was lost from the event stream;
@@ -927,7 +932,9 @@ class PipelineEngine:
         original_cost = original_env.cost_usd if original_env is not None else 0.0
 
         while True:
-            cap = self._bounce_cap_reached(plan, spec, session_id, stage_bounces)
+            cap = self._bounce_cap_reached(
+                plan, spec, session_id, stage_bounces
+            ) or self._bounce_budget_spent(plan, total_cost + cost_delta)
             if cap is not None:
                 return None, cost_delta, None, failure, cap
             stage_bounces += 1
@@ -952,6 +959,9 @@ class PipelineEngine:
                 return None, cost_delta, target_name, failure, None
 
             # Re-execute the original stage.
+            cap = self._bounce_budget_spent(plan, total_cost + cost_delta)
+            if cap is not None:
+                return None, cost_delta, None, failure, cap
             retry_env = await self._execute_stage(
                 spec,
                 completed,
@@ -1052,7 +1062,13 @@ class PipelineEngine:
         duration = time.monotonic() - start
         error_msg = gate_failure.message
         if cap is not None:
-            error_msg = f"bounce cap reached ({cap}): {gate_failure.message}"
+            what = (
+                f"budget exceeded before a bounce dispatch (spent ${total_cost:.2f} "
+                f"of ${plan.budget_usd:.2f})"
+                if cap.startswith("budget_usd")
+                else f"bounce cap reached ({cap})"
+            )
+            error_msg = f"{what}: {gate_failure.message}"
         await self._emit(
             PipelineFailed(
                 session_id=session_id,

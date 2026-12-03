@@ -72,7 +72,7 @@ def test_build_default_engine_passes_the_suite_aim_through_to_its_gates(
 
     ``build_default_gates`` gaining ``suite_root`` buys nothing unless the
     function that actually builds the shipped engine can reach it. This is the
-    seam that hid ``_default_engine``'s missing arguments, per this module's
+    seam that hid ``_default_engine``'s missing arguments, per test_composition_root.py's
     own docstring, so it gets its own test rather than being assumed.
     """
     app_root = tmp_path / "apps" / "an-app"

@@ -17,6 +17,7 @@ import yaml
 from pydantic import AliasChoices, BaseModel, ValidationError
 
 from bonfire.agent.cards import CardError, load_card
+from bonfire.dispatch.card_ceiling import card_role
 from bonfire.models.plan import StageSpec, WorkflowPlan
 
 
@@ -49,13 +50,6 @@ def _unknown_keys(raw: dict[str, Any]) -> list[str]:
     return unknown
 
 
-def _card_tries(role: str) -> int | None:
-    try:
-        return load_card(role).limits.tries
-    except CardError:
-        return None
-
-
 def load_plan(path: Path) -> WorkflowPlan:
     """Read ``path`` as YAML and return a validated plan, or raise ``PlanFileError``."""
     try:
@@ -72,13 +66,26 @@ def load_plan(path: Path) -> WorkflowPlan:
     try:
         plan = WorkflowPlan.model_validate(raw)
     except ValidationError as exc:
-        raise PlanFileError(f"{path.name}: {str(exc).splitlines()[0]}") from exc
+        # The first line counts the errors; the second names the failing field.
+        detail = "\n".join(str(exc).splitlines()[:2])
+        raise PlanFileError(f"{path.name}: {detail}") from exc
 
     for stage in plan.stages:
-        tries = _card_tries(stage.role) if stage.role else None
+        role = card_role(stage.role)
+        if role is None:
+            continue
+        try:
+            tries = load_card(role).limits.tries
+        except CardError as exc:
+            raise PlanFileError(f"{path.name}: stage '{stage.name}': {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - any other fault is still a refusal
+            raise PlanFileError(
+                f"{path.name}: stage '{stage.name}': cannot read the {role} card: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
         if tries is not None and stage.max_iterations > tries:
             raise PlanFileError(
                 f"{path.name}: stage '{stage.name}' asks for max_iterations "
-                f"{stage.max_iterations}, above the {stage.role} card's tries of {tries}"
+                f"{stage.max_iterations}, above the {role} card's tries of {tries}"
             )
     return plan

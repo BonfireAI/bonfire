@@ -39,6 +39,9 @@ def _card_role(role: str) -> str | None:
     return card_role if card_role in ROLES else None
 
 
+card_role = _card_role
+
+
 class CardCeilingBackend:
     """Wraps an ``AgentBackend``; any attribute it lacks is the inner backend's."""
 

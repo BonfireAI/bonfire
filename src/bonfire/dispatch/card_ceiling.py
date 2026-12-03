@@ -54,8 +54,8 @@ class CardCeilingBackend:
         """Cap ``options.tools`` at the card of ``options.role``, report it, then dispatch.
 
         A card that cannot load returns a failed envelope and the inner backend is never
-        called. Any other fault in the ceiling dispatches the options as asked and is
-        recorded on the event.
+        called. A fault other than a broken card is not caught: it fails the dispatch and
+        the inner backend is never called.
         """
         card_role = _card_role(options.role)
         if card_role is None:
@@ -65,7 +65,6 @@ class CardCeilingBackend:
         card_tools: list[str] = []
         granted = asked
         pending: dict[str, str] = {}
-        fault = ""
         try:
             card = load_card(card_role)
             if card.tools == "session":
@@ -88,10 +87,6 @@ class CardCeilingBackend:
                     ),
                 )
             )
-        except Exception as exc:  # noqa: BLE001 - the ceiling's own bug never blocks dispatch
-            fault = f"{type(exc).__name__}: {exc}"
-            granted = asked
-            pending = {}
 
         if self._bus is not None:
             await self._bus.emit(
@@ -103,7 +98,6 @@ class CardCeilingBackend:
                     asked=asked,
                     granted=list(granted),
                     dropped=[tool for tool in asked if tool not in granted],
-                    fault=fault,
                     pending=pending,
                 )
             )

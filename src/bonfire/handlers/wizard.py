@@ -42,6 +42,7 @@ from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
 from bonfire.engine.model_resolver import resolve_dispatch_model
+from bonfire.handlers.wizard_fail_safe import _render_fail_safe_body
 from bonfire.models.envelope import (
     META_PR_NUMBER,
     META_REVIEW_SEVERITY,
@@ -99,45 +100,6 @@ _META_PARSE_FAILURE_REASON: str = "review_parse_failure_reason"
 #: while the verdict lived only on the envelope's metadata, in memory. A
 #: reader with no producer is a check that cannot pass and does not say so.
 REVIEW_VERDICT_RELPATH: Path = Path(".bonfire") / "review-verdict.json"
-
-# Review-body H1 heading -- plain "Code Review" so bonfire does not
-# stamp its cadre vocabulary onto a downstream repo's PR surface.
-FAIL_SAFE_BODY_TEMPLATE = """## Code Review -- CHANGES REQUESTED (parse-failure fallback)
-
-> **Parser fallback engaged.** The review agent did not emit a parseable `<verdict>` tag.
-> This PR is blocked by fail-safe policy. This is NOT a substantive rejection
-> by the reviewer -- it means the review output could not be validated.
->
-> **To unblock:** re-run the review stage, or review the raw agent output below
-> and post an approval manually if the diff is sound.
-
-**Verdict:** REQUEST_CHANGES (fail-safe)
-**Verdict source:** parser_fallback
-**Parse-failure reason:** `{reason}`
-**Model:** {model}
-**Cost:** ${cost:.4f}
-
-### Raw agent output
-<details>
-<summary>Click to expand ({char_count} chars)</summary>
-
-```
-{raw_output}
-```
-
-</details>
-
-### What the developer should do
-1. Read the raw output above.
-2. If the agent's intent was clearly APPROVE or REQUEST_CHANGES, file a
-   ticket to harden the axiom (the agent is emitting malformed verdicts).
-3. Re-dispatch the review stage.
-4. If this is a known persistent issue, post the approval manually via
-   `gh pr review --comment` and document in the PR thread.
-
----
-<verdict>REQUEST_CHANGES</verdict>
-"""
 
 
 # ---------------------------------------------------------------------------
@@ -223,30 +185,6 @@ def _build_review_prompt(
         f"## Diff\n```diff\n{diff}\n```\n\n"
         "Produce your review in the format specified by your axiom."
     )
-
-
-def _render_fail_safe_body(
-    *,
-    reason: str,
-    model: str,
-    cost: float,
-    raw_output: str,
-) -> str:
-    """Render the fail-safe review body. Handler-authored, not agent-authored.
-
-    Uses placeholder-only formatting so agent output containing
-    ``{reason}``-shaped braces does not trigger ``str.format`` KeyError or
-    escape-hatch interpolation.
-    """
-    body = FAIL_SAFE_BODY_TEMPLATE.replace("{raw_output}", "___BONFIRE_RAW_OUTPUT_PLACEHOLDER___")
-    body = body.format(
-        reason=reason,
-        model=model,
-        cost=cost,
-        char_count=len(raw_output),
-    )
-    safe_raw = raw_output if raw_output else "(empty response from agent)"
-    return body.replace("___BONFIRE_RAW_OUTPUT_PLACEHOLDER___", safe_raw)
 
 
 def _write_review_verdict(project_root: Path, document: dict[str, Any]) -> None:
@@ -373,6 +311,7 @@ class WizardHandler:
                 tools=["Read", "Grep", "Glob"],
                 permission_mode="dontAsk",
                 role=ROLE.value,
+                cwd=str(self._project_root) if self._project_root is not None else "",
             )
 
             # Timeout routing -- the v0.1 ``PipelineConfig`` has no

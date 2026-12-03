@@ -15,7 +15,7 @@ never:
     enforced: wall
     by: tools
     "on": [agent_tool, engine]
-    test: tests/unit/test_agent_cards.py::test_knight_has_no_bash
+    test: tests/unit/test_agent_card_tool_walls.py::test_knight_has_no_bash
   - text: Edit the implementation. No hook stops a write outside the tests yet.
     enforced: words
   - text: >-

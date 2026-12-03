@@ -9,25 +9,30 @@ otherwise. A report missing a section is sent back once, outside ``max_iteration
 with its cost added to the stage. The second answer is accepted whatever it says. Every
 check emits ``card.hands_on``, and a card saying ``checked: false`` emits one with verdict
 ``unchecked``; a handler stage, a role with no card and a card with no sections emit
-nothing. A card that cannot be read for the check, or a check that
-raises, keeps the first report and says ``fault``.
+nothing. The check fails closed: a ``CardError`` during it says ``fault`` and fails the
+stage, on the first report or the second, and any other exception is not caught by the
+check but reaches ``PipelineEngine.run``'s own boundary.
 
 Seam this file assumes, as the ceiling tests do: the engine reads a card through
-``bonfire.agent.cards.load_card``, so patching that name, or the same name in
-``bonfire.engine.pipeline``, reaches it.
+``bonfire.agent.cards.load_card`` and checks a report through
+``bonfire.agent.cards.missing_sections``, so patching that name, or the same name in
+any ``bonfire.engine`` module holding it, reaches it.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import sys
 from typing import Any
 
 import pytest
 
+from bonfire.agent.cards import CardError
 from bonfire.agent.cards import load_card as _shipped_load_card
+from bonfire.agent.cards import missing_sections as _shipped_missing_sections
 from bonfire.events.bus import EventBus
 from bonfire.models.config import PipelineConfig
-from bonfire.models.envelope import Artifact, Envelope, ErrorDetail
+from bonfire.models.envelope import Artifact, Envelope, ErrorDetail, TaskStatus
 from bonfire.models.events import BonfireEvent
 from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
@@ -123,9 +128,22 @@ def _assert_event(event: Any, verdict: str, missing: list[str]) -> None:
     assert event.fault == ""
 
 
+def _patch_name(monkeypatch: pytest.MonkeyPatch, name: str, fake: Any) -> None:
+    """Patch ``name`` in the cards package and in every loaded engine module holding it.
+
+    The check may sit in ``pipeline`` or in a module of its own, so the engine's copies
+    are found rather than listed. The card ceiling's copy, outside the engine, is left alone.
+    """
+    import bonfire.engine.pipeline  # noqa: F401 - loads every engine module the check imports
+
+    monkeypatch.setattr(f"bonfire.agent.cards.{name}", fake)
+    for module_name, module in list(sys.modules.items()):
+        if module_name.startswith("bonfire.engine.") and hasattr(module, name):
+            monkeypatch.setattr(module, name, fake)
+
+
 def _patch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
-    monkeypatch.setattr("bonfire.agent.cards.load_card", fake)
-    monkeypatch.setattr("bonfire.engine.pipeline.load_card", fake, raising=False)
+    _patch_name(monkeypatch, "load_card", fake)
 
 
 def _checked(card: Any, checked: bool = True) -> Any:
@@ -336,11 +354,23 @@ async def test_card_with_no_sections_is_not_checked(monkeypatch: pytest.MonkeyPa
 
 
 # ---------------------------------------------------------------------------
-# Faults keep the first report
+# Faults fail closed
 # ---------------------------------------------------------------------------
 
 
-async def test_check_that_raises_keeps_the_first_report(monkeypatch: pytest.MonkeyPatch) -> None:
+def _assert_stage_failed_naming(result: Any, name: str) -> None:
+    assert result.success is False, f"a {name} in the check let the stage pass"
+    assert result.failed_stage == "s1", f"the stage did not fail: {result.error!r}"
+    stage = result.stages["s1"]
+    assert stage.status == TaskStatus.FAILED, f"the stage envelope is {stage.status!r}"
+    assert stage.error is not None, "the failed stage carries no ErrorDetail"
+    assert name in stage.error.message, f"the error does not name {name}: {stage.error!r}"
+    assert name in (result.error or ""), f"the result does not name {name}: {result.error!r}"
+
+
+async def test_check_that_raises_reaches_the_run_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reads: list[str] = []
 
     # The run start ceiling check reads the real card; the hand on check's read faults.
@@ -352,18 +382,17 @@ async def test_check_that_raises_keeps_the_first_report(monkeypatch: pytest.Monk
 
     _patch_load_card(monkeypatch, _bug)
     result, backend, events = await _run("knight", [(_SHORT, 0.0)])
-    assert result.success is True, f"a faulted check failed the stage: {result.error!r}"
+    assert result.success is False, "the check caught a RuntimeError and the pipeline passed"
     assert len(backend.calls) == 1, "a faulted check sent the report back"
-    assert result.stages["s1"].result == _SHORT
-    assert _verdicts(events) == ["fault"]
-    assert "RuntimeError" in events[0].fault, f"fault does not name it: {events[0].fault!r}"
+    assert events == [], "the check caught an exception that is not a CardError"
+    # run()'s boundary reports no failed stage; a stage level failure names one.
+    assert result.failed_stage == "", f"failed at a stage, not run(): {result.failed_stage!r}"
+    assert "RuntimeError" in (result.error or ""), (
+        f"the pipeline's error does not name RuntimeError: {result.error!r}"
+    )
 
 
-async def test_card_that_cannot_load_keeps_the_first_report(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from bonfire.agent.cards import CardError
-
+async def test_card_that_cannot_load_fails_the_stage(monkeypatch: pytest.MonkeyPatch) -> None:
     reads: list[str] = []
 
     def _broken(role: str, folder: Any = None) -> Any:
@@ -377,11 +406,30 @@ async def test_card_that_cannot_load_keeps_the_first_report(
     # fails the run closed; the card breaks after it, at the hand on check. No tool
     # policy, so the dispatch ceiling does not fail the stage before dispatch.
     result, backend, events = await _run("knight", [(_SHORT, 0.0)], use_policy=False)
-    assert result.success is True, f"a broken card failed a finished stage: {result.error!r}"
-    assert len(backend.calls) == 1
-    assert result.stages["s1"].result == _SHORT
+    assert len(backend.calls) == 1, "a faulted check sent the report back"
     assert _verdicts(events) == ["fault"]
     assert "CardError" in events[0].fault, f"fault does not name it: {events[0].fault!r}"
+    _assert_stage_failed_naming(result, "CardError")
+
+
+async def test_card_error_on_the_second_report_fails_the_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def _second_breaks(report: str, sections: Any) -> list[str]:
+        calls.append(report)
+        if len(calls) == 1:
+            return _shipped_missing_sections(report, sections)
+        raise CardError("knight.md: hands_on.sections unreadable")
+
+    _patch_name(monkeypatch, "missing_sections", _second_breaks)
+    result, backend, events = await _run("knight", [(_SHORT, 0.0), (_SHORT_AGAIN, 0.0)])
+    assert len(backend.calls) == 2, "the short first report was not sent back exactly once"
+    assert len(calls) == 2, f"the check read {len(calls)} reports, not the first and second"
+    assert _verdicts(events) == ["block", "fault"], "the second check was released, not faulted"
+    assert "CardError" in events[1].fault, f"fault does not name it: {events[1].fault!r}"
+    _assert_stage_failed_naming(result, "CardError")
 
 
 # ---------------------------------------------------------------------------

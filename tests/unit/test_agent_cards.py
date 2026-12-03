@@ -2,9 +2,8 @@
 
 The cards live
 in ``src/bonfire/agent/cards/<role>.md`` and load through
-``bonfire.agent.cards``. The six ``test_*_has_no_*`` walls at the bottom are
-the tests the cards' ``enforced: wall`` rules name; they assert on
-``DefaultToolPolicy`` directly and are green before the cards exist.
+``bonfire.agent.cards``. The cards' tools walls are proven at the card
+ceiling in ``tests/unit/test_agent_card_tool_walls.py``.
 """
 
 from __future__ import annotations
@@ -444,8 +443,8 @@ def test_only_scout_sage_and_bard_are_create_only(role: str) -> None:
 
 def test_the_sage_card_and_the_pending_ruling_agree() -> None:
     """The sage card is create only, and the engine still keeps the sage correction stage's
-    Edit as a pending allowance. The card's wall is the Agent tool path, where the sage
-    holds no Edit; the engine question is pending a decision on whether a judge may edit.
+    Edit as a pending allowance. The card claims no Edit wall: Edit is words until its
+    removal lands; the engine question is pending a decision on whether a judge may edit.
     Neither overrides the other silently."""
     _require_cards()
     from bonfire.dispatch.card_ceiling import PENDING_RULING
@@ -461,41 +460,3 @@ def test_the_sage_card_and_the_pending_ruling_agree() -> None:
         f"PENDING_RULING[('sage', 'Edit')] does not say 'pending a decision': "
         f"{PENDING_RULING[('sage', 'Edit')]!r}"
     )
-
-
-# ---------------------------------------------------------------------------
-# The walls the cards cite. They assert on the floor itself.
-# ---------------------------------------------------------------------------
-
-
-def test_knight_has_no_bash() -> None:
-    assert "Bash" not in DefaultToolPolicy().tools_for("knight")
-
-
-def test_prover_has_no_write_or_edit() -> None:
-    tools = DefaultToolPolicy().tools_for("prover")
-    assert "Write" not in tools
-    assert "Edit" not in tools
-
-
-def test_wizard_has_no_write_edit_or_bash() -> None:
-    tools = DefaultToolPolicy().tools_for("wizard")
-    assert "Write" not in tools
-    assert "Edit" not in tools
-    assert "Bash" not in tools
-
-
-def test_scout_has_no_edit_or_bash() -> None:
-    tools = DefaultToolPolicy().tools_for("scout")
-    assert "Edit" not in tools
-    assert "Bash" not in tools
-
-
-def test_sage_has_no_edit_or_bash() -> None:
-    tools = DefaultToolPolicy().tools_for("sage")
-    assert "Edit" not in tools
-    assert "Bash" not in tools
-
-
-def test_bard_has_no_bash() -> None:
-    assert "Bash" not in DefaultToolPolicy().tools_for("bard")

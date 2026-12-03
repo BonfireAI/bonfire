@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from bonfire.agent.cards import ROLES, load_card
-from bonfire.engine import pipeline
+from bonfire.engine import hands_on
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SWITCH = "BONFIRE_TEST_CARDS_CHECKED"
@@ -99,14 +99,14 @@ def _tail(run: subprocess.CompletedProcess[str], lines: int = 80) -> str:
 
 
 def test_the_switch_reaches_the_pipeline() -> None:
-    """Off, the engine loads the shipped cards; on, every card it loads is checked."""
+    """Off, the hand on check loads the shipped cards; on, every card it loads is checked."""
     if os.environ.get(SWITCH) == "1":
-        unchecked = [r for r in ROLES if pipeline.load_card(r).hands_on.checked is not True]
+        unchecked = [r for r in ROLES if hands_on.load_card(r).hands_on.checked is not True]
         assert unchecked == [], f"{SWITCH}=1 left these cards unchecked: {unchecked}"
     else:
-        assert pipeline.load_card is load_card, (
-            f"with {SWITCH} unset the engine must load the shipped cards, "
-            f"got {pipeline.load_card!r}"
+        assert hands_on.load_card is load_card, (
+            f"with {SWITCH} unset the hand on check must load the shipped cards, "
+            f"got {hands_on.load_card!r}"
         )
 
 

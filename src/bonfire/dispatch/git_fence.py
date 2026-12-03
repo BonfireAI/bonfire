@@ -14,23 +14,30 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 __all__ = ["git_denial"]
 
 
-def _load_c2_rules() -> dict:
-    path = Path(__file__).resolve().with_name("security_patterns.py")
-    name = "_git_fence_security_patterns"
+def _load_sibling(stem: str) -> Any:
+    path = Path(__file__).resolve().with_name(f"{stem}.py")
+    name = f"_git_fence_{stem}"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # a dataclass resolves its module here while it is built
     spec.loader.exec_module(module)
-    return {r.rule_id[:4]: r for r in module.DEFAULT_DENY_PATTERNS if r.rule_id[:3] == "C2."}
+    return module
 
 
-_C2 = _load_c2_rules()
+_C2 = {
+    r.rule_id[:4]: r
+    for r in _load_sibling("security_patterns").DEFAULT_DENY_PATTERNS
+    if r.rule_id[:3] == "C2."
+}
+_lexer = _load_sibling("git_fence_lex")
+_Quoted, _commands = _lexer._Quoted, _lexer._commands
 
 _Denial = tuple[str, str]
 
@@ -49,7 +56,7 @@ _MESSAGES = {
 
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _DYNAMIC = re.compile(r"[$`{}]")
-_SAFE_CONFIG_KEY = re.compile(
+_SAFE_KEY = re.compile(
     r"color\..+|core\.pager|core\.quotepath|safe\.directory|advice\..+"
     r"|init\.defaultBranch|protocol\.file\.allow",
     re.IGNORECASE,
@@ -72,10 +79,15 @@ _PREFIXES: dict[str, frozenset[str]] = {
     for k, v in {
         "exec": "-a", "sudo": "-u -g -C", "xargs": "-I -n -P -L -d -a -E -s", "nice": "-n",
         "stdbuf": "-i -o -e", "ionice": "-c -n", "env": "-u -C -S --unset --chdir --split-string",
+        "timeout": "-s -k --signal --kill-after",
     }.items()
 }  # fmt: skip
 _SPECIFIC_VERBS = {"merge": "GF.2-merge", "pull": "GF.3-pull", "send-pack": "GF.4-push-force"}
 _ENV_DECLARERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
+_SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh", "mksh", "ash"})
+_SHELL_VALUE_OPTS = frozenset({"-o", "-O", "+o", "+O", "--rcfile", "--init-file"})
+_TEXT_PRODUCERS = frozenset({"echo", "printf"})
+_HERE_STRING = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:ba|z|da)?sh\b[^;&|\n]*<<<\s*(.*)", re.DOTALL)
 
 _READ_VERBS = frozenset(
     "status diff log show rev-parse grep ls-files ls-tree cat-file check-ignore merge-base "
@@ -83,6 +95,8 @@ _READ_VERBS = frozenset(
     "count-objects write-tree fsck version help format-patch archive".split()
 )
 _OPEN_WRITE_VERBS = frozenset("add mv rm apply revert cherry-pick init reset".split())
+# Verbs allowed whatever options follow; under xargs input may append options.
+_ANY_OPTION_VERBS = (_READ_VERBS | _OPEN_WRITE_VERBS) - {"reset", "ls-remote"}
 _CONFIG_READ = frozenset({"--get", "--get-all", "--get-regexp"})
 _CONFIG_LIST = frozenset({"--list", "-l", "--show-origin", "--show-scope", "--name-only"})
 _CONFIG_WRITE = frozenset(
@@ -110,107 +124,22 @@ _GH_API_WRITES = frozenset({"--field", "--raw-field", "--input"})
 _GRAPHQL_MERGE = re.compile("mergePullRequest|mergeBranch")
 
 
-class _Quoted(str):
-    """A word that was quoted or escaped, so never a git word."""
-
-
 def _deny(rule_id: str) -> _Denial:
     return rule_id, _MESSAGES[rule_id]
 
 
-# Scanners take the index of the opening character and the word so far, and return the word
-# with the quoted text added and the next index; an open quote raises ValueError. A backslash
-# before a newline adds nothing; inside double quotes it escapes only a quote or a backslash.
-def _escape(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
-    nxt = text[i + 1 : i + 2]
-    return (cur or []) + [nxt] if nxt not in ("", "\n") else cur, i + 2
-
-
-def _single(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
-    j = text.find("'", i + 1)
-    if j < 0:
-        raise ValueError("unbalanced quote")
-    return (cur or []) + [text[i + 1 : j]], j + 1
-
-
-def _double(text: str, i: int, cur: list[str] | None) -> tuple[list[str] | None, int]:
-    buf, j = [], i + 1
-    while j < len(text) and text[j] != '"':
-        j += text[j] == "\\" and text[j + 1 : j + 2] in ('"', "\\")
-        buf.append(text[j])
-        j += 1
-    if j >= len(text):
-        raise ValueError("unbalanced quote")
-    return (cur or []) + ["".join(buf)], j + 1
-
-
-def _redirect_end(text: str, i: int) -> int:
-    i += text[i] == "&"
-    while i < len(text) and text[i] in "<>":
-        i += 1
-    return i + (text[i : i + 1] in ("&", "|") and text[i - 1] in "<>")
-
-
-_QUOTE_SCANNERS = {"\\": _escape, "'": _single, '"': _double}
-
-
-def _lex(text: str) -> list[tuple[str, str]]:
-    """Tokens ``(kind, text)``: word, qword (quoted), sep, redir. ``#`` is plain text."""
-    out: list[tuple[str, str]] = []
-    cur: list[str] | None = None
-    quoted, i = False, 0
-
-    def flush() -> None:
-        nonlocal cur, quoted
-        if cur is not None:
-            out.append(("qword" if quoted else "word", "".join(cur)))
-            cur, quoted = None, False
-
-    while i < len(text):
-        c = text[i]
-        if c in _QUOTE_SCANNERS:
-            quoted = True
-            cur, i = _QUOTE_SCANNERS[c](text, i, cur)
-        elif c in "<>" or (c == "&" and text[i + 1 : i + 2] == ">"):
-            if cur is not None and "".join(cur).isdigit():
-                cur = None
-            flush()
-            i = _redirect_end(text, i)
-            out.append(("redir", ""))
-        elif c in " \t\r;&|()\n":
-            flush()
-            out += [("sep", "")] * (c not in " \t\r")
-            i += 1
-        else:
-            cur = (cur or []) + [c]
-            i += 1
-    flush()
-    return out
-
-
-def _commands(segment: str) -> list[list[str]]:
-    """Cut at every separator and drop each redirection with its target."""
-    try:
-        tokens = _lex(segment)
-    except ValueError:
-        tokens = _lex(segment.replace("'", "").replace('"', ""))
-    commands: list[list[str]] = [[]]
-    skip_target = False
-    for kind, text in tokens:
-        if kind == "redir":
-            skip_target = True
-        elif kind == "sep":
-            skip_target = False
-            commands.append([])
-        elif skip_target:
-            skip_target = False
-        else:
-            commands[-1].append(_Quoted(text) if kind == "qword" else text)
-    return [c for c in commands if c]
-
-
 def _is_config_env_name(name: str) -> bool:
     return name.startswith(("GIT_CONFIG", "GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_EXEC_PATH"))
+
+
+def _skip_options(tokens: list[str], i: int) -> int:
+    """Index of the last word a prefix at ``i`` takes; timeout also takes its duration."""
+    word = _base(tokens[i])
+    while i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
+        i += 1
+        if tokens[i] in _PREFIXES[word]:
+            i += 1
+    return i + (word == "timeout" and i + 1 < len(tokens))
 
 
 def _command_word(tokens: list[str]) -> tuple[int, list[str]]:
@@ -221,11 +150,8 @@ def _command_word(tokens: list[str]) -> tuple[int, list[str]]:
         word = tokens[i]
         if _ASSIGNMENT.match(word):
             names.append(word.split("=", 1)[0])
-        elif word in _PREFIXES:
-            while i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
-                i += 1
-                if tokens[i] in _PREFIXES[word]:
-                    i += 1
+        elif _base(word) in _PREFIXES:
+            i = _skip_options(tokens, i)
         else:
             break
         i += 1
@@ -260,7 +186,7 @@ def _refused_option(args: list[str], longs: dict[str, int], letters: str, stop: 
     )
 
 
-def _git_global(args: list[str]) -> tuple[str | None, list[str], _Denial | None]:
+def _git_global(args: list[str], key: bool = True) -> tuple[str | None, list[str], _Denial | None]:
     """Split git's arguments into (verb, verb arguments, denial)."""
     i = 0
     while i < len(args):
@@ -281,7 +207,7 @@ def _git_global(args: list[str]) -> tuple[str | None, list[str], _Denial | None]
             return None, [], _deny("GF.0-unknown-global-option")
         else:
             return word, args[i + 1 :], None
-        if opt in ("-c", "--config-env") and not _SAFE_CONFIG_KEY.fullmatch(value.split("=")[0]):
+        if key and opt in ("-c", "--config-env") and not _SAFE_KEY.fullmatch(value.split("=")[0]):
             return None, [], _deny("GF.1-config")
     return None, [], None
 
@@ -330,6 +256,7 @@ def _c2_denial(verb: str, args: list[str]) -> _Denial | None:
     return None if rule is None else (rule.rule_id, rule.message)
 
 
+_AUTHOR_LONGS = {"--author": 4, "--reuse-message": 5, "--reedit-message": 5}  # and -C, -c
 _BRANCH_LONGS = {"--delete": 4, "--move": 4, "--copy": 4, "--force": 4, "--edit-description": 4}
 _FORM_RULES: dict[str, Callable[[list[str]], bool]] = {
     **dict.fromkeys(
@@ -383,11 +310,17 @@ def _git_denial(args: list[str]) -> _Denial | None:
         return _deny(_SPECIFIC_VERBS[verb])
     if verb == "push":
         return _push_denial(rest)
+    return _verb_denial(verb, rest)
+
+
+def _verb_denial(verb: str, rest: list[str]) -> _Denial | None:
     c2 = _c2_denial(verb, rest)
     if c2 is not None or verb == "restore":
         return c2
     if verb == "config":
         return _config_denial(rest)
+    if verb == "commit" and _refused_option(rest, _AUTHOR_LONGS, "Cc", "mF"):
+        return _deny("GF.1-config")
     form = _FORM_RULES.get(verb)
     return None if form is not None and form(rest) else _deny("GF.8-not-allowed")
 
@@ -447,11 +380,55 @@ def _gh_denial(args: list[str]) -> _Denial | None:
 
 
 def _names_a_verb(args: list[str], program: str) -> bool:
-    i = 0
-    if program.count("`") % 2:
-        i = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))
+    split = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))
+    i = split if program.count("`") % 2 else 0
     named = _FORM_RULES.keys() | _SPECIFIC_VERBS.keys() | {"push", "rebase", "config"}
-    return args[i : i + 1] != [] and args[i] in named
+    return _git_global(args[i:], key=False)[0] in named
+
+
+def _base(word: str) -> str:
+    return word.rsplit("/", 1)[-1]
+
+
+def _shell_c_text(args: list[str]) -> str | None:
+    """The command string handed to a shell by ``-c``, in any flag cluster."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if _cluster(arg, "c"):
+            rest = args[i + 1 + (args[i + 1 : i + 2] == ["--"]) :]
+            return rest[0] if rest else None
+        if arg[:1] not in ("-", "+"):
+            return None
+        i += 1 + (arg in _SHELL_VALUE_OPTS)
+    return None
+
+
+def _printed_text(tokens: list[str]) -> str | None:
+    """The text an echo or printf command prints, else None."""
+    p, _ = _command_word(tokens)
+    if p >= len(tokens) or _base(tokens[p]) not in _TEXT_PRODUCERS:
+        return None
+    args = tokens[p + 1 :]
+    first = next((j for j, a in enumerate(args) if a[:1] != "-"), len(args))
+    return " ".join(args[first:]).replace("\\n", " ")
+
+
+def _stdin_denial(before: list[list[str]], tokens: list[str]) -> _Denial | None:
+    """A bare shell reads what an earlier command printed, past any filter or group."""
+    start, _ = _command_word(tokens)
+    if start >= len(tokens) or _base(tokens[start]) not in _SHELLS:
+        return None
+    if any(not a.startswith("-") for a in tokens[start + 1 :]):
+        return None
+    return next(filter(None, (git_denial(_printed_text(p) or "") for p in before)), None)
+
+
+def _here_string_denial(segment: str) -> _Denial | None:
+    """The lexer drops a redirection with its target, so a here string is read from the text."""
+    match = _HERE_STRING.search(segment)
+    words = _commands(match.group(1)) if match else []
+    return git_denial(words[0][0]) if words else None
 
 
 def _find_denial(args: list[str], seen: list[str]) -> _Denial | None:
@@ -469,29 +446,51 @@ def _command_denial(tokens: list[str], seen: list[str]) -> _Denial | None:
         return _deny("GF.1-config")
     if start >= len(tokens):
         return None
-    program = tokens[start].rsplit("/", 1)[-1]
+    program = _base(tokens[start])
     args = tokens[start + 1 :]
     if program in ("git", "gh") and not isinstance(tokens[start], _Quoted):
         seen.append(program)
     if program == "find":
         return _find_denial(args, seen)
+    return _program_denial(program, args, any(_base(t) == "xargs" for t in tokens[:start]))
+
+
+def _program_denial(program: str, args: list[str], under_xargs: bool) -> _Denial | None:
     if _DYNAMIC.search(program) and _names_a_verb(args, program):
         return _deny("GF.0-dynamic-verb")
     if program in _ENV_DECLARERS:
         names = [a.split("=", 1)[0] for a in args if not a.startswith("-")]
         return _deny("GF.1-config") if any(_is_config_env_name(n) for n in names) else None
+    text = " ".join(args) if program == "eval" else None
+    if program in _SHELLS:
+        text = _shell_c_text(args)
+    if text is not None:
+        return git_denial(text)
     judge = {"gh": _gh_denial, "git": _git_denial}.get(program)
-    return None if judge is None else judge(args)
+    if judge is None:
+        return None
+    denial = judge(args)
+    if denial is not None or not under_xargs:
+        return denial
+    # Under xargs input may supply the verb or append options at run time.
+    word = (_git_global(args) if program == "git" else _gh_word(args, 0))[0]
+    unjudged = word not in _ANY_OPTION_VERBS if program == "git" else word is None
+    return _deny("GF.0-dynamic-verb") if unjudged else None
 
 
 def git_denial(segment: str) -> _Denial | None:
     """Return ``(rule_id, message)`` for a refused git or gh segment, else None."""
     seen: list[str] = []
     words: list[str] = []
+    before: list[list[str]] = []
     for tokens in _commands(segment):
         words += tokens
-        if (denial := _command_denial(tokens, seen)) is not None:
+        denial = _command_denial(tokens, seen) or _stdin_denial(before, tokens)
+        if denial is not None:
             return denial
+        before.append(tokens)
+    if (denial := _here_string_denial(segment)) is not None:
+        return denial
     for name, forbidden in _FORBIDDEN_WORDS.items():
         own = [w for w in words if not isinstance(w, _Quoted) and w.rsplit("/", 1)[-1] == name]
         risky = any(w in forbidden or (name == "git" and w[:1] == "+") for w in words)

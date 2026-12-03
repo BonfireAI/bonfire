@@ -170,6 +170,8 @@ def build_default_gates(
     *,
     budget_usd: float | None = None,
     project_root: Path | None = None,
+    suite_root: Path | None = None,
+    suite_command: tuple[str, ...] = (),
 ) -> dict[str, QualityGate]:
     """Return the built-in gate registry, keyed by the name plans use.
 
@@ -185,8 +187,30 @@ def build_default_gates(
     permissive gates — it produces gates that raise
     ``GateStateUnavailableError`` when evaluated, because a gate with no way
     to see the tests must fail loudly rather than wave the run through.
+
+    ``suite_root`` and ``suite_command`` aim that probe somewhere other than
+    the repository root under Bonfire's own interpreter. Both default to the
+    shipped behaviour, so a caller that passes neither gets exactly what it
+    got before.
+
+    They exist because the defaults are wrong for a monorepo whose apps each
+    carry their own virtual environment. Measured 2026-09-01 on such a tree:
+    the repository root collects an unrelated template directory, and
+    Bonfire's interpreter cannot import the app's own dependencies, so pytest
+    exits 2 on a collection crash. Exit 2 is not a red — ``RedPhaseGate`` and
+    ``VerificationGate`` both refuse to read it as either verdict — so all
+    three suite-backed gates stop being able to OBSERVE rather than merely
+    failing. A gate that cannot pass reports a verdict; a gate that cannot
+    observe halts the lane.
     """
-    probe = PytestSuiteProbe(project_root=project_root) if project_root is not None else None
+    probe = (
+        PytestSuiteProbe(
+            project_root=suite_root if suite_root is not None else project_root,
+            command=suite_command,
+        )
+        if project_root is not None or suite_root is not None
+        else None
+    )
     registry: dict[str, QualityGate] = {
         "completion": _gates.CompletionGate(),
         "test_pass": _gates.TestPassGate(probe),
@@ -334,6 +358,8 @@ def build_default_engine(
     plan: WorkflowPlan,
     *,
     project_root: Path | None = None,
+    suite_root: Path | None = None,
+    suite_command: tuple[str, ...] = (),
 ) -> PipelineEngine:
     """Build the engine a real ``bonfire run`` executes, fully wired.
 
@@ -345,6 +371,13 @@ def build_default_engine(
             and to size the cost gate against the plan's budget.
         project_root: Override for the detected repository root. Tests pass
             this; the CLI does not.
+        suite_root: Where the suite-backed gates run pytest, when that is not
+            the repository root. A monorepo whose apps each own a virtual
+            environment needs this; a single-package repository does not.
+        suite_command: The argv those gates run, when Bonfire's own
+            interpreter is not the one that can import the app's
+            dependencies. Both default to the shipped behaviour, so a caller
+            that passes neither is unaffected.
 
     Raises:
         PipelineWiringError: If *plan* names an unregistered handler or gate.
@@ -384,7 +417,12 @@ def build_default_engine(
         config=settings.bonfire,
         settings=settings,
     )
-    gate_registry = build_default_gates(budget_usd=plan.budget_usd, project_root=root)
+    gate_registry = build_default_gates(
+        budget_usd=plan.budget_usd,
+        project_root=root,
+        suite_root=suite_root,
+        suite_command=suite_command,
+    )
     validate_plan_wiring(plan, handlers=handlers, gates=gate_registry)
 
     tool_policy: ToolPolicy = DefaultToolPolicy()

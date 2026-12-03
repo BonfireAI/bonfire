@@ -123,7 +123,7 @@ class TestAnAbsentRootIsNotABoundary:
 
 
 class TestTheMatcherActuallyReachesTheseTools:
-    def test_the_wiring_registers_the_read_shaped_tools(self):
+    def test_the_wiring_registers_the_read_shaped_tools(self, tmp_path):
         from bonfire.dispatch.security_hooks import _build_security_hooks_dict
         from bonfire.models.envelope import Envelope
 
@@ -131,7 +131,7 @@ class TestTheMatcherActuallyReachesTheseTools:
             SecurityHooksConfig(),
             bus=None,
             envelope=Envelope(envelope_id="e1", agent_name="warrior", task="t"),
-            project_root="/tmp",
+            project_root=str(tmp_path),
         )
         matcher = d["PreToolUse"][0].matcher
         for tool in READ_SHAPED:

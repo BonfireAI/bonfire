@@ -78,6 +78,12 @@ def correction_repo(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def git_in():
+    """Return a callable running git in a repository as the test identity."""
+    return _git
+
+
+@pytest.fixture
 def git_head():
     """Return a callable giving the HEAD sha of a repository."""
     return lambda repo: _git(repo, "rev-parse", "HEAD")

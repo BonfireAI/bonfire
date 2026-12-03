@@ -53,3 +53,16 @@ def test_g4_the_snapshot_calls_run_git_from_the_workflow() -> None:
         for node in ast.walk(tree)
     )
     assert calls_it, "bonfire.git.tree_snapshot imports _run_git but never calls it"
+
+
+def test_g4_the_snapshot_never_spawns_a_process_itself() -> None:
+    spawns = [
+        node.lineno
+        for node in ast.walk(_module_tree())
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Attribute) and node.func.attr == "create_subprocess_exec")
+            or (isinstance(node.func, ast.Name) and node.func.id == "create_subprocess_exec")
+        )
+    ]
+    assert spawns == [], f"bonfire.git.tree_snapshot calls create_subprocess_exec at lines {spawns}"

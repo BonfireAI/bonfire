@@ -10,7 +10,6 @@ and hand what passes to bard as ``file_modified`` artifacts.
 from __future__ import annotations
 
 import shutil
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -391,27 +390,37 @@ async def test_g1_a_renamed_test_file_hands_on_both_paths(correction_repo: Path)
 
 
 @pytest.mark.asyncio
-async def test_g2_an_unstaged_change_listed_first_keeps_its_first_character(
-    correction_repo: Path, knight_edits: Any
+async def test_g1b_a_staged_rename_is_one_path_and_its_edit_is_handed_on(
+    correction_repo: Path, knight_edits: Any, git_in: Any
+) -> None:
+    moved = "tests/test_moved.py"
+    git_in(correction_repo, "mv", _TEST_FILE, moved)  # as the warrior would leave it
+    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, moved), correction_repo)
+
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [moved], [])
+    assert _files(result) == [(moved, "file_modified")]
+
+
+@pytest.mark.asyncio
+async def test_g2_the_first_listed_path_keeps_its_first_character(
+    correction_repo: Path, knight_edits: Any, git_in: Any
 ) -> None:
     from bonfire.models.envelope import META_CORRECTION_STRAY_PATHS
 
     knight_edits(correction_repo, _SRC_FILE)  # the warrior's work, modified and unstaged
-    listed = subprocess.run(
-        ("git", "status", "--porcelain", "-z"),
-        cwd=correction_repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    assert listed.startswith(f" M {_SRC_FILE}\0"), f"precondition: git lists {listed!r} first"
+    listed = git_in(correction_repo, "status", "--porcelain=v2", "-z")
+    first = listed.split("\0")[0]
+    assert first.startswith("1 .M ") and first.endswith(f" {_SRC_FILE}"), (
+        f"precondition: git lists {first!r} first"
+    )
 
-    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, _TEST_FILE), correction_repo)
+    knight = _Knight(correction_repo, knight_edits, _SRC_FILE, _TEST_FILE)
+    result, bus, _ = await _run(knight, correction_repo)
 
     event = _one_event(bus)
-    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [_TEST_FILE], [])
-    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) in (None, [])
-    assert _files(result) == [(_TEST_FILE, "file_modified")]
+    assert (event.verdict, event.handed_on, event.stray) == ("stray_paths", [], [_SRC_FILE])
+    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) == [_SRC_FILE]
     shifted = {_SRC_FILE[1:], _TEST_FILE[1:]}
     named: list[str] = []
     for value in result.metadata.values():
@@ -421,10 +430,13 @@ async def test_g2_an_unstaged_change_listed_first_keeps_its_first_character(
 
 
 @pytest.mark.asyncio
-async def test_g3_a_path_with_a_space_is_handed_on_by_its_exact_name(
-    correction_repo: Path, knight_edits: Any
+async def test_g3_a_tracked_path_with_a_space_is_handed_on_by_its_exact_name(
+    correction_repo: Path, knight_edits: Any, git_in: Any
 ) -> None:
     spaced = "tests/test a.py"
+    knight_edits(correction_repo, spaced)
+    git_in(correction_repo, "add", "--", spaced)
+    git_in(correction_repo, "commit", "-q", "-m", "a tracked path with a space")
     result, bus, _ = await _run(_Knight(correction_repo, knight_edits, spaced), correction_repo)
 
     assert _files(result) == [(spaced, "file_modified")]

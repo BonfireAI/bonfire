@@ -5,7 +5,7 @@
 
 ``temporalio.workflow.create_nexus_client`` returns a client for any endpoint, so the guard in
 ``bonfire.temporal.nexus_client`` would be opt in. The repository's ruff config bans the direct
-call with TID251, and the two private routes behind it, and lets exactly one file use it,
+call with TID251, and the private routes behind it, and the private client class Temporal re-exports, and lets exactly one file use it,
 ``src/bonfire/temporal/nexus.py``, where the helper lives. These tests run the repository's own ruff config, not a copy of it.
 """
 
@@ -64,10 +64,11 @@ def _ruff_tid251(target: Path) -> subprocess.CompletedProcess[str]:
 
 
 PUBLIC = "temporalio.workflow.create_nexus_client"
-# The public function re-exports these; banning only the public name leaves both open.
+# The public function re-exports these; banning only the public name leaves these open.
 PRIVATE = (
     "temporalio.workflow._nexus.create_nexus_client",
     "temporalio.workflow._nexus._NexusClient",
+    "temporalio.workflow._NexusClient",
 )
 
 # Each spelling, and the text its TID251 finding must contain. The private routes must name
@@ -120,6 +121,22 @@ SPELLINGS = {
         "def build(service: type) -> object:\n"
         '    return temporalio.workflow._nexus._NexusClient(service=service, endpoint="anything")\n',
         PRIVATE[1],
+    ),
+    "reexported_client_class": (
+        "import temporalio.workflow\n"
+        "\n"
+        "\n"
+        "def build(service: type) -> object:\n"
+        '    return temporalio.workflow._NexusClient(service=service, endpoint="anything")\n',
+        PRIVATE[2],
+    ),
+    "reexported_client_name": (
+        "from temporalio.workflow import _NexusClient\n"
+        "\n"
+        "\n"
+        "def build(service: type) -> object:\n"
+        '    return _NexusClient(service=service, endpoint="anything")\n',
+        PRIVATE[2],
     ),
 }
 

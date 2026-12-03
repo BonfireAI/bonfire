@@ -85,6 +85,7 @@ select = ["E", "F", "I", "UP", "W", "TID251"]
 "temporalio.workflow.create_nexus_client".msg = "use bonfire.temporal.nexus_client, which refuses an endpoint the pipeline's topology does not declare"
 "temporalio.workflow._nexus.create_nexus_client".msg = "use bonfire.temporal.nexus_client, which refuses an endpoint the pipeline's topology does not declare"
 "temporalio.workflow._nexus._NexusClient".msg = "use bonfire.temporal.nexus_client, which refuses an endpoint the pipeline's topology does not declare"
+"temporalio.workflow._NexusClient".msg = "use bonfire.temporal.nexus_client, which refuses an endpoint the pipeline's topology does not declare"
 
 [tool.ruff.lint.isort]
 known-first-party = ["bonfire"]

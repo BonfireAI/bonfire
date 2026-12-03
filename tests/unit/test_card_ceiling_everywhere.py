@@ -29,6 +29,8 @@ from typing import Any
 
 import pytest
 
+from bonfire.agent.cards import load_card
+from bonfire.dispatch.card_ceiling import _card_role
 from bonfire.events.bus import EventBus
 from bonfire.models.config import PipelineConfig
 from bonfire.models.envelope import Envelope, TaskStatus
@@ -38,6 +40,17 @@ from bonfire.protocols import DispatchOptions
 
 _CEILING = "card.ceiling"
 _PENDING_REASON = "waiting on the owner's ruling on the sage stage's Edit, 2026-12-02"
+
+
+def _report(role: Any) -> str:
+    """A report naming every hand-on section of the role's card, so a checked card
+    accepts the first dispatch. ``load_card`` is bound at import, so a test that
+    patches the name does not reach this."""
+    card_role = _card_role(role) if isinstance(role, str) else None
+    if card_role is None:
+        return "done"
+    sections = load_card(card_role).hands_on.sections
+    return "".join(f"## {s}\nPASS\n\n" for s in sections)
 
 
 class _Recorder:
@@ -51,7 +64,8 @@ class _Recorder:
 
     async def execute(self, envelope: Envelope, *, options: Any) -> Envelope:
         self.calls.append((envelope, options))
-        return envelope.with_result("done", cost_usd=0.0)
+        role = getattr(options, "role", None)
+        return envelope.with_result(_report(role), cost_usd=0.0)
 
     async def health_check(self) -> bool:
         return self._healthy
@@ -420,7 +434,9 @@ def test_no_constructor_wraps_an_already_wrapped_backend_twice() -> None:
         "wizard": WizardHandler(
             github_client=_GitHub(), backend=wrapped, config=PipelineConfig(), event_bus=bus
         ),
-        "sage": SageCorrectionBounceHandler(backend=wrapped, config=PipelineConfig(), event_bus=bus),
+        "sage": SageCorrectionBounceHandler(
+            backend=wrapped, config=PipelineConfig(), event_bus=bus
+        ),
     }
     rewrapped = sorted(name for name, obj in built.items() if obj._backend is not wrapped)
     assert rewrapped == [], f"wrapped a second time by: {rewrapped}"

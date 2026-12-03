@@ -31,6 +31,7 @@ __all__ = [
     "load_cards",
     "missing_sections",
     "render_prompt",
+    "verdict_problem",
 ]
 
 ROLES = ("scout", "knight", "warrior", "prover", "sage", "wizard", "bard", "foreman")
@@ -69,6 +70,7 @@ class Limits:
 class HandsOn:
     sections: tuple[str, ...]
     checked: bool
+    verbatim: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,9 +181,13 @@ def _parse(name: str, role: str, source: str) -> Card:
     if limits["enforced"] not in ("wall", "words"):
         raise _fail(name, "enforced", "of limits must be 'wall' or 'words'")
     minutes = limits.get("minutes")
-    hands = _mapping(name, "hands_on", header["hands_on"], ("sections", "checked"))
+    hands = _mapping(name, "hands_on", header["hands_on"], ("sections", "checked"), ("verbatim",))
     if not isinstance(hands["checked"], bool):
         raise _fail(name, "checked", "must be true or false")
+    sections = _strings(name, "sections", hands["sections"], nonempty=True)
+    verbatim = hands.get("verbatim")
+    if "verbatim" in hands and verbatim not in sections:
+        raise _fail(name, "verbatim", "must be a string naming one of the sections")
     writes = _mapping(
         name, "writes", header.get("writes", {}), (), ("only", "never", "create_only")
     )
@@ -207,9 +213,7 @@ def _parse(name: str, role: str, source: str) -> Card:
             ),
             None if minutes is None else _whole(name, "minutes", minutes),
         ),
-        hands_on=HandsOn(
-            _strings(name, "sections", hands["sections"], nonempty=True), hands["checked"]
-        ),
+        hands_on=HandsOn(sections, hands["checked"], verbatim),
         text=text,
         writes=Writes(
             *(_strings(name, k, writes[k]) if k in writes else () for k in ("only", "never")),
@@ -241,9 +245,58 @@ def _section_pattern(name: str) -> re.Pattern[str]:
     return re.compile(rf"^(?:{heading}|{alone}|{label})$", re.IGNORECASE | re.MULTILINE)
 
 
+_VERDICT_HEADING = re.compile(r"^[ \t]*##[ \t].*\bverdict\b.*$", re.IGNORECASE | re.MULTILINE)
+_VERDICT_WORDS = re.compile(r"\b(PASS|FAIL|BLOCKING)\b")
+
+
+_LEAD = r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?"
+_VERDICT_WORD = re.compile(r"\bverdict\b", re.IGNORECASE)
+_BOLD_SPAN = re.compile(rf"^{_LEAD}\*\*(.*?)\*\*", re.MULTILINE)
+_LABEL = re.compile(rf"^{_LEAD}([^:\n]*):", re.MULTILINE)
+
+
+def _verdict_candidates(report: str) -> set[int]:
+    """Line indexes of the lines that may carry the verdict."""
+    starts = {m.start() for m in _VERDICT_HEADING.finditer(report)}
+    starts |= {m.start() for m in _section_pattern("verdict").finditer(report)}
+    starts |= {m.start() for m in _BOLD_SPAN.finditer(report) if _VERDICT_WORD.search(m[1])}
+    starts |= {
+        m.start()
+        for m in _LABEL.finditer(report)
+        if _VERDICT_WORD.search(m[1]) and len(m[1].split()) <= 4
+    }
+    return {report.count("\n", 0, start) for start in starts}
+
+
+def verdict_problem(report: str) -> str | None:
+    """None when the verdict section counts, else ``"ambiguous"`` or ``"missing"``.
+
+    A candidate line and the first non empty line after it are read together; the same
+    word twice is one verdict, two different words are none. One counting candidate
+    settles it; otherwise any candidate naming two or more words makes it ambiguous.
+    """
+    lines = report.replace("\r", "").split("\n")
+    ambiguous = False
+    for index in _verdict_candidates(report):
+        after = next((x for x in lines[index + 1 :] if x.strip()), "")
+        found = len(set(_VERDICT_WORDS.findall(f"{lines[index]}\n{after}")))
+        if found == 1:
+            return None
+        ambiguous = ambiguous or found >= 2
+    return "ambiguous" if ambiguous else "missing"
+
+
 def missing_sections(report: str, sections: Sequence[str]) -> list[str]:
     """The ``sections`` a report does not name as a heading or label, in card order."""
-    return [s for s in sections if _section_pattern(s).search(report) is None]
+    return [
+        s
+        for s in sections
+        if not (
+            verdict_problem(report) is None
+            if re.sub(r"[_\- ]", "", s).lower() == "verdict"
+            else _section_pattern(s).search(report)
+        )
+    ]
 
 
 def load_cards(folder: Path | None = None) -> dict[str, Card]:

@@ -23,6 +23,8 @@ from typing import Any
 
 import pytest
 
+from bonfire.agent.cards import load_card
+from bonfire.dispatch.card_ceiling import _card_role
 from bonfire.events.bus import EventBus
 from bonfire.models.config import PipelineConfig
 from bonfire.models.envelope import Envelope
@@ -33,13 +35,24 @@ from bonfire.protocols import DispatchOptions
 _CEILING = "card.ceiling"
 
 
+def _report(role: str) -> str:
+    """A report naming every hand-on section of the role's card, so a checked card
+    accepts the first dispatch. ``load_card`` is bound at import, so a test that
+    patches the name to raise does not reach this."""
+    card_role = _card_role(role)
+    if card_role is None:
+        return "done"
+    sections = load_card(card_role).hands_on.sections
+    return "".join(f"## {s}\nPASS\n\n" for s in sections)
+
+
 class _Backend:
     def __init__(self) -> None:
         self.calls: list[tuple[Envelope, DispatchOptions]] = []
 
     async def execute(self, envelope: Envelope, *, options: DispatchOptions) -> Envelope:
         self.calls.append((envelope, options))
-        return envelope.with_result("done", cost_usd=0.0)
+        return envelope.with_result(_report(options.role), cost_usd=0.0)
 
     async def health_check(self) -> bool:
         return True

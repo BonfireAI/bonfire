@@ -30,7 +30,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from bonfire.agent.cards import load_card, missing_sections
+from bonfire.agent.cards import load_card, missing_sections, verdict_problem
 from bonfire.dispatch.card_ceiling import _card_role, wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
@@ -69,6 +69,10 @@ if TYPE_CHECKING:
 
 
 _PASTED_REPORT_LIMIT = 20_000  # characters of the first report pasted into a send back
+_AMBIGUOUS_ASK = (
+    "Your verdict line, or the line after it, names more than one of PASS, FAIL and "
+    "BLOCKING. Give one overall verdict line, for example '## Verdict: PASS', and finish again."
+)
 
 
 class PipelineResult(BaseModel):
@@ -554,11 +558,22 @@ class PipelineEngine:
             await _emit_check("pass", [])
             return first
 
-        await _emit_check("block", missing)
+        ambiguous = "verdict" in missing and verdict_problem(first.result) == "ambiguous"
+
+        def _reason(names: list[str]) -> list[str]:
+            if not ambiguous:
+                return names
+            if "verdict" not in names:
+                return ["verdict ambiguous", *names]
+            return ["verdict ambiguous" if n == "verdict" else n for n in names]
+
+        await _emit_check("block", _reason(missing))
         ask = (
             f"Your report is missing: {', '.join(missing)}. "
             "Send the full report again with each as a heading."
         )
+        if ambiguous:
+            ask = f"{ask} {_AMBIGUOUS_ASK}"
         report = first.result
         if len(report) > _PASTED_REPORT_LIMIT:
             report = (
@@ -583,14 +598,14 @@ class PipelineEngine:
             }
         )
         if second.status == TaskStatus.FAILED:
-            await _emit_check("failed", missing)
+            await _emit_check("failed", _reason(missing))
             return second
         try:
             still = missing_sections(second.result, sections)
         except Exception as exc:  # noqa: BLE001
             await _emit_check("fault", [], f"{type(exc).__name__}: {exc}")
             return second
-        await _emit_check("released" if still else "pass", still)
+        await _emit_check("released" if still else "pass", _reason(still))
         return second
 
     # -- Stage execution with iteration --------------------------------------

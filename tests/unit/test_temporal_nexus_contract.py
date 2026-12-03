@@ -15,24 +15,21 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+import nexusrpc
 import pytest
+import temporalio.contrib.pydantic
+import temporalio.workflow
+from pydantic import ValidationError
 
-pytest.importorskip("temporalio")
-
-import nexusrpc  # noqa: E402
-import temporalio.contrib.pydantic  # noqa: E402
-import temporalio.workflow  # noqa: E402
-from pydantic import ValidationError  # noqa: E402
-
-import bonfire.temporal  # noqa: E402
-from bonfire.temporal import contracts, nexus, topology  # noqa: E402
-from bonfire.temporal.contracts import (  # noqa: E402
+import bonfire.temporal
+from bonfire.temporal import contracts, nexus, topology
+from bonfire.temporal.contracts import (
     CodeGraph,
     LookupSymbolInput,
     LookupSymbolOutput,
 )
-from bonfire.temporal.nexus import EndpointNotDeclaredError, nexus_client  # noqa: E402
-from bonfire.temporal.topology import PipelineTopology  # noqa: E402
+from bonfire.temporal.nexus import EndpointNotDeclaredError, nexus_client
+from bonfire.temporal.topology import PipelineTopology
 
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 TEMPORAL_REQUIREMENT = "temporalio>=1.36.1,<2"

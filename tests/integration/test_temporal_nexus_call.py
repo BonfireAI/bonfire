@@ -25,29 +25,26 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 
+import nexusrpc.handler
 import pytest
-
-pytest.importorskip("temporalio")
-
-import nexusrpc.handler  # noqa: E402
-from google.protobuf.duration_pb2 import Duration  # noqa: E402
-from temporalio import workflow  # noqa: E402
-from temporalio.api.enums.v1 import EventType, TaskQueueType  # noqa: E402
-from temporalio.api.nexus.v1 import EndpointSpec, EndpointTarget  # noqa: E402
-from temporalio.api.operatorservice.v1 import (  # noqa: E402
+from google.protobuf.duration_pb2 import Duration
+from temporalio import workflow
+from temporalio.api.enums.v1 import EventType, TaskQueueType
+from temporalio.api.nexus.v1 import EndpointSpec, EndpointTarget
+from temporalio.api.operatorservice.v1 import (
     CreateNexusEndpointRequest,
     ListNexusEndpointsRequest,
 )
-from temporalio.api.taskqueue.v1 import TaskQueue  # noqa: E402
-from temporalio.api.workflowservice.v1 import (  # noqa: E402
+from temporalio.api.taskqueue.v1 import TaskQueue
+from temporalio.api.workflowservice.v1 import (
     DescribeTaskQueueRequest,
     ListNamespacesRequest,
     RegisterNamespaceRequest,
 )
-from temporalio.client import Client  # noqa: E402
-from temporalio.service import RPCError, RPCStatusCode  # noqa: E402
-from temporalio.worker import Worker  # noqa: E402
-from temporalio.worker.workflow_sandbox import (  # noqa: E402
+from temporalio.client import Client
+from temporalio.service import RPCError, RPCStatusCode
+from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import (
     SandboxedWorkflowRunner,
     SandboxRestrictions,
 )

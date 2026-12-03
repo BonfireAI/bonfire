@@ -150,7 +150,7 @@
     "src/bonfire/handlers": 3293,
     "src/bonfire/onboard": 4460,
     "tests/integration": 2081,
-    "tests/unit": 84890
+    "tests/unit": 84893
   },
   "package_raises": [
     {
@@ -380,8 +380,8 @@
     {
       "package": "tests/unit",
       "from": 84293,
-      "to": 84890,
-      "lines": 597,
+      "to": 84893,
+      "lines": 600,
       "reason": "The Nexus contract line's unit tests: the contract and topology, the refusal as Temporal's non retryable failure, endpoints tied to their contracts by service name (class or name given, anything else refused), and the ban on creating a Nexus client past the guard, proven by planting each spelling and running ruff.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     }

@@ -35,7 +35,9 @@ dependencies = [
 
 [project.optional-dependencies]
 knowledge = ["lancedb>=0.15", "ollama>=0.4"]
+temporal = ["temporalio>=1.36.1,<2"]
 dev = [
+    "temporalio>=1.36.1,<2",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "ruff==0.15.17",

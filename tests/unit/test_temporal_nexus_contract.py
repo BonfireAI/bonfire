@@ -22,6 +22,7 @@ import pytest
 import temporalio.contrib.pydantic
 import temporalio.workflow
 from pydantic import ValidationError
+from temporalio.exceptions import ApplicationError, FailureError
 
 import bonfire.temporal
 from bonfire.temporal import contracts, nexus, topology
@@ -119,6 +120,27 @@ def test_endpoint_not_declared_error_message_names_endpoint_and_namespace() -> N
         nexus_client(_pipeline("code-graph"), CodeGraph, "billing")
     message = str(info.value)
     assert "billing" in message and "bonfire-test-pipeline" in message, message
+
+
+def test_refusal_is_a_non_retryable_application_error_that_fails_the_workflow() -> None:
+    # Inside a workflow, an exception that is not a FailureError fails the task, which
+    # Temporal retries until the execution timeout, instead of failing the workflow.
+    with pytest.raises(EndpointNotDeclaredError) as info:
+        nexus_client(_pipeline("code-graph"), CodeGraph, "billing")
+    refusal = info.value
+    assert isinstance(refusal, FailureError), (
+        f"EndpointNotDeclaredError must subclass temporalio.exceptions.FailureError; "
+        f"its bases are {[c.__name__ for c in type(refusal).__mro__]}"
+    )
+    assert isinstance(refusal, ApplicationError), (
+        "EndpointNotDeclaredError must subclass temporalio.exceptions.ApplicationError"
+    )
+    assert refusal.non_retryable is True, "the refusal must be constructed non_retryable=True"
+    assert refusal.type == "EndpointNotDeclaredError", refusal.type
+    # ApplicationError's str() prefixes the type, so the unchanged text is .message.
+    expected = "endpoint 'billing' is not declared by namespace 'bonfire-test-pipeline'"
+    assert refusal.message == expected
+    assert (refusal.endpoint, refusal.namespace) == ("billing", "bonfire-test-pipeline")
 
 
 def test_nexus_client_refuses_before_any_call_into_temporalio() -> None:

@@ -6,15 +6,24 @@
 from __future__ import annotations
 
 import temporalio.workflow
+from temporalio.exceptions import ApplicationError
 
 from bonfire.temporal.topology import PipelineTopology
 
 
-class EndpointNotDeclaredError(Exception):
-    """The pipeline's topology does not name the endpoint it tried to call."""
+class EndpointNotDeclaredError(ApplicationError):
+    """The pipeline's topology does not name the endpoint it tried to call.
+
+    It is Temporal's non retryable application failure, so inside a workflow it
+    fails the workflow instead of retrying the task.
+    """
 
     def __init__(self, endpoint: str, namespace: str) -> None:
-        super().__init__(f"endpoint {endpoint!r} is not declared by namespace {namespace!r}")
+        super().__init__(
+            f"endpoint {endpoint!r} is not declared by namespace {namespace!r}",
+            type="EndpointNotDeclaredError",
+            non_retryable=True,
+        )
         self.endpoint = endpoint
         self.namespace = namespace
 

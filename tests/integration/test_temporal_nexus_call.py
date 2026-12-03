@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -44,7 +45,8 @@ from temporalio.api.workflowservice.v1 import (
     ListNamespacesRequest,
     RegisterNamespaceRequest,
 )
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import (
@@ -67,6 +69,7 @@ PREFIX = os.environ.get("BONFIRE_TEMPORAL_NAMESPACE_PREFIX", "bonfire-test")
 PIPELINE_NS = f"{PREFIX}-pipeline"
 SHARED_NS = f"{PREFIX}-shared"
 ENDPOINT = f"{PREFIX}-code-graph"
+UNDECLARED_ENDPOINT = f"{PREFIX}-undeclared"
 SERVICE_QUEUE = f"{PREFIX}-code-graph"
 CALLER_QUEUE = f"{PREFIX}-pipeline-caller"
 
@@ -105,6 +108,13 @@ class PipelineCaller:
         )
 
 
+@workflow.defn
+class UndeclaredCaller:
+    @workflow.run
+    async def run(self, topology: PipelineTopology) -> None:
+        nexus_client(topology, CodeGraph, UNDECLARED_ENDPOINT)
+
+
 @dataclass(frozen=True)
 class CallRecord:
     result: LookupSymbolOutput
@@ -117,7 +127,14 @@ class CallRecord:
 
 
 async def _connect(namespace: str = "default") -> Client:
-    return await Client.connect(ADDRESS, namespace=namespace, data_converter=data_converter)
+    # The bridge raises RuntimeError("Failed client connect: ...") when nothing answers
+    # (temporalio/bridge/src/client.rs, connect_client); any other RuntimeError is real.
+    try:
+        return await Client.connect(ADDRESS, namespace=namespace, data_converter=data_converter)
+    except RuntimeError as exc:
+        if not str(exc).startswith("Failed client connect"):
+            raise
+        pytest.skip(f"no Temporal server answered at {ADDRESS}: {exc}")
 
 
 async def _ensure_namespace(root: Client, name: str) -> bool:
@@ -187,7 +204,7 @@ async def call() -> AsyncIterator[CallRecord]:
     caller_worker = Worker(
         pipeline,
         task_queue=CALLER_QUEUE,
-        workflows=[PipelineCaller],
+        workflows=[PipelineCaller, UndeclaredCaller],
         # The sandbox re-imports this module, and pytest must not be imported twice.
         workflow_runner=SandboxedWorkflowRunner(
             restrictions=SandboxRestrictions.default.with_passthrough_modules("pytest")
@@ -240,3 +257,30 @@ async def test_shared_namespace_cannot_see_the_callers_run(call: CallRecord) -> 
     with pytest.raises(RPCError) as info:
         await call.shared.get_workflow_handle(call.workflow_id).describe()
     assert info.value.status == RPCStatusCode.NOT_FOUND
+
+
+async def test_undeclared_endpoint_fails_the_workflow_with_the_typed_refusal(
+    call: CallRecord,
+) -> None:
+    # The fixture's workers stay up while the test runs, so this run uses the caller worker.
+    topology = PipelineTopology(namespace=PIPELINE_NS, endpoints=frozenset({ENDPOINT}))
+    assert UNDECLARED_ENDPOINT not in topology.endpoints
+    started = time.monotonic()
+    with pytest.raises(WorkflowFailureError) as info:
+        await call.pipeline.execute_workflow(
+            UndeclaredCaller.run,
+            topology,
+            id=f"{PREFIX}-nexus-refusal-{uuid.uuid4().hex}",
+            task_queue=CALLER_QUEUE,
+            execution_timeout=timedelta(seconds=30),
+        )
+    elapsed = time.monotonic() - started
+    cause = info.value.cause
+    assert isinstance(cause, ApplicationError), (
+        f"the refusal must fail the workflow as an ApplicationError; the cause was "
+        f"{type(cause).__name__}: {cause}, so the workflow task retried instead"
+    )
+    assert cause.type == "EndpointNotDeclaredError", cause.type
+    assert cause.non_retryable is True, "the refusal must reach the client non retryable"
+    assert UNDECLARED_ENDPOINT in cause.message, cause.message
+    assert elapsed < 15, f"the refusal took {elapsed:.1f}s; it must fail fast, not time out"

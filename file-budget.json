@@ -150,7 +150,7 @@
     "src/bonfire/handlers": 3293,
     "src/bonfire/onboard": 4460,
     "tests/integration": 1794,
-    "tests/unit": 82972
+    "tests/unit": 82998
   },
   "package_raises": [
     {
@@ -348,8 +348,8 @@
     {
       "package": "tests/unit",
       "from": 75345,
-      "to": 82972,
-      "lines": 7627,
+      "to": 82998,
+      "lines": 7653,
       "reason": "the agent cards' tests: the card loader, claims and rendering, the card ceiling at the engine and at the backend, the hand on report check and its send back, the reviewer verdict and verify summary sections, the git fence's allow list corpus and rules, read containment, and the switch that runs the whole suite with every card checked. Frozen test files are at or under their numbers except one line in test_engine_pipeline_tool_policy.py, raised separately; test_events.py's growth is cleared by a follow up cleanup pull request. The fix round adds the tests for each answered review finding: the reviewer's reads, the tools walls at the card ceiling, the pinned dispatch rules, the hand on check and the card ceiling failing closed, the card events, and the git fence gaps.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     }

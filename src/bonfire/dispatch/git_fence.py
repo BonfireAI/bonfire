@@ -179,8 +179,7 @@ def _lex(text: str) -> list[tuple[str, str]]:
             out.append(("redir", ""))
         elif c in " \t\r;&|()\n":
             flush()
-            if c not in " \t\r":
-                out.append(("sep", ""))
+            out += [("sep", "")] * (c not in " \t\r")
             i += 1
         else:
             cur = (cur or []) + [c]
@@ -308,7 +307,7 @@ def _push_denial(args: list[str]) -> _Denial:
 def _stash_sub(args: list[str]) -> str | None:
     """The first non-option argument before any ``--``, past the value of -m."""
     before = args[: args.index("--")] if "--" in args else args
-    pairs = zip(["", *before], before)
+    pairs = zip(["", *before], before, strict=False)
     return next((a for p, a in pairs if a[:1] != "-" and p not in ("-m", "--message")), None)
 
 
@@ -410,7 +409,8 @@ def _gh_word(args: list[str], start: int) -> tuple[str | None, int, bool]:
 
 def _gh_api_denial(args: list[str]) -> _Denial | None:
     prior = ["", *args]
-    positionals = [a for p, a in zip(prior, args) if a[:1] != "-" and p not in _GH_OPTS_WITH_VALUE]
+    pairs = zip(prior, args, strict=False)
+    positionals = [a for p, a in pairs if a[:1] != "-" and p not in _GH_OPTS_WITH_VALUE]
     graphql_merge = positionals[:1] == ["graphql"] and _GRAPHQL_MERGE.search(" ".join(args))
     if graphql_merge or any(p.split("?")[0].endswith(("/merge", "/merges")) for p in positionals):
         return _deny("GF.7-gh-merge")

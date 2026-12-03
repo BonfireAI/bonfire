@@ -12,8 +12,8 @@ from typing import Any
 # Read containment - the boundary the write family does not provide
 # ---------------------------------------------------------------------------
 #
-# The Write/Edit family above protects the HOST from a stage: credential paths
-# it may not write to. That is a write boundary. A stage that READS a file
+# The Write/Edit family in security_hooks.py protects the HOST from a stage:
+# credential paths it may not write to. That is a write boundary. A stage that READS a file
 # places its contents into a prompt bound for a remote model, and no prefix
 # list can express "everything except one tree" - the deny list would have to
 # enumerate the disk.

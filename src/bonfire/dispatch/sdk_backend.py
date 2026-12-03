@@ -345,12 +345,13 @@ class ClaudeSDKBackend:
 
         # Build SDK options — stderr callback captures CLI diagnostics on crash
         system_prompt, _prompt_provenance = _system_prompt_for_role(options.role)
+        cwd = options.cwd or None
         option_kwargs: dict[str, Any] = {
             "system_prompt": system_prompt,
             "model": options.model,
             "max_turns": options.max_turns,
             "max_budget_usd": options.max_budget_usd,
-            "cwd": options.cwd or None,
+            "cwd": cwd,
             "permission_mode": options.permission_mode,
             "tools": _builtin_tools(options.tools),
             "allowed_tools": options.tools,
@@ -358,7 +359,7 @@ class ClaudeSDKBackend:
                 options.security_hooks,
                 bus=self._bus,
                 envelope=envelope,
-                project_root=options.cwd or None,
+                project_root=cwd,
             ),
             "setting_sources": _resolve_setting_sources(options.cwd),
             "thinking": thinking_config,

@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 from pydantic import AliasChoices, BaseModel, ValidationError
 
-from bonfire.agent.cards import CardError, card_role, load_card
+from bonfire.agent.cards import CardError, Limits, card_role, load_card
 from bonfire.models.plan import StageSpec, WorkflowPlan
 
 
@@ -49,46 +49,60 @@ def _unknown_keys(raw: dict[str, Any]) -> list[str]:
     return unknown
 
 
-def load_plan(path: Path) -> WorkflowPlan:
-    """Read ``path`` as YAML and return a validated plan, or raise ``PlanFileError``."""
+def _read_mapping(path: Path) -> dict[str, Any]:
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise PlanFileError(f"{path.name}: cannot be read: {exc}") from exc
     if not isinstance(raw, dict):
         raise PlanFileError(f"{path.name}: must hold a mapping, not {type(raw).__name__}")
+    return raw
 
-    unknown = _unknown_keys(raw)
-    if unknown:
-        raise PlanFileError(f"{path.name}: unknown keys: {', '.join(unknown)}")
 
+def _validate(path: Path, raw: dict[str, Any]) -> WorkflowPlan:
     try:
-        plan = WorkflowPlan.model_validate(raw)
+        return WorkflowPlan.model_validate(raw)
     except ValidationError as exc:
         # The first line counts the errors; the second names the failing field.
         detail = "\n".join(str(exc).splitlines()[:2])
         raise PlanFileError(f"{path.name}: {detail}") from exc
 
-    for stage in plan.stages:
-        role = card_role(stage.role)
-        if role is None:
-            continue
-        try:
-            limits = load_card(role).limits
-        except CardError as exc:
-            raise PlanFileError(f"{path.name}: stage '{stage.name}': {exc}") from exc
-        except Exception as exc:  # noqa: BLE001 - any other fault is still a refusal
+
+def _card_limits(path: Path, stage: StageSpec, role: str) -> Limits:
+    try:
+        return load_card(role).limits
+    except CardError as exc:
+        raise PlanFileError(f"{path.name}: stage '{stage.name}': {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - an unreadable card refuses the plan
+        raise PlanFileError(
+            f"{path.name}: stage '{stage.name}': cannot read the {role} card: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def _check_card_ceiling(path: Path, stage: StageSpec) -> None:
+    role = card_role(stage.role)
+    if role is None:
+        return
+    limits = _card_limits(path, stage, role)
+    for field, asked, allowed in (
+        ("max_iterations", stage.max_iterations, limits.tries),
+        ("max_bounces", stage.max_bounces, limits.bounces),
+    ):
+        if allowed is not None and asked > allowed:
             raise PlanFileError(
-                f"{path.name}: stage '{stage.name}': cannot read the {role} card: "
-                f"{type(exc).__name__}: {exc}"
-            ) from exc
-        for field, asked, allowed in (
-            ("max_iterations", stage.max_iterations, limits.tries),
-            ("max_bounces", stage.max_bounces, limits.bounces),
-        ):
-            if allowed is not None and asked > allowed:
-                raise PlanFileError(
-                    f"{path.name}: stage '{stage.name}' asks for {field} {asked}, "
-                    f"above the {role} card's limit of {allowed}"
-                )
+                f"{path.name}: stage '{stage.name}' asks for {field} {asked}, "
+                f"above the {role} card's limit of {allowed}"
+            )
+
+
+def load_plan(path: Path) -> WorkflowPlan:
+    """Read ``path`` as YAML and return a validated plan, or raise ``PlanFileError``."""
+    raw = _read_mapping(path)
+    unknown = _unknown_keys(raw)
+    if unknown:
+        raise PlanFileError(f"{path.name}: unknown keys: {', '.join(unknown)}")
+    plan = _validate(path, raw)
+    for stage in plan.stages:
+        _check_card_ceiling(path, stage)
     return plan

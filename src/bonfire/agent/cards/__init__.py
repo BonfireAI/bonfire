@@ -215,13 +215,11 @@ def _parse(name: str, role: str, source: str) -> Card:
         never=_rules(name, "never", header["never"]),
         tools=tools,
         limits=Limits(
-            limits["enforced"],
-            *(
-                None if limits[k] is None else _whole(name, k, limits[k])
-                for k in ("tries", "turns")
-            ),
-            _whole(name, "bounces", limits["bounces"], least=0),
-            None if minutes is None else _whole(name, "minutes", minutes),
+            enforced=limits["enforced"],
+            tries=None if limits["tries"] is None else _whole(name, "tries", limits["tries"]),
+            turns=None if limits["turns"] is None else _whole(name, "turns", limits["turns"]),
+            bounces=_whole(name, "bounces", limits["bounces"], least=0),
+            minutes=None if minutes is None else _whole(name, "minutes", minutes),
         ),
         hands_on=HandsOn(sections, hands["checked"], verbatim),
         text=text,

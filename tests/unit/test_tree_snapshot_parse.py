@@ -24,10 +24,16 @@ def test_a_type_1_entry_keeps_a_space_in_its_path() -> None:
 def test_a_type_2_entry_yields_its_new_path_and_skips_the_origin() -> None:
     status = (
         f"2 R. N... 100644 100644 100644 {_H} {_H} R100 tests/test_moved.py\0"
-        "tests/test_mod.py\0"
+        "utils/old.py\0"  # starts with "u": read as an entry, it would not parse
         "? tests/new.py\0"
     )
     assert _listed_paths(status) == ["tests/test_moved.py", "tests/new.py"]
+
+
+def test_a_type_2_entry_with_no_origin_after_it_is_refused() -> None:
+    status = f"? tests/new.py\x002 R. N... 100644 100644 100644 {_H} {_H} R100 tests/test_moved.py"
+    with pytest.raises(ValueError):
+        _listed_paths(status)
 
 
 def test_an_unmerged_entry_yields_its_path() -> None:

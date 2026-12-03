@@ -125,7 +125,7 @@ _ERROR_CORRECTION_EXHAUSTED: str = "sage_correction_exhausted"
 _DEFAULT_PYTEST_ARGS: tuple[str, ...] = ("pytest",)
 
 # Outcomes of the post-dispatch path check; also the escalation reasons
-# (``tree_unobservable`` has no event: there is no second snapshot to check).
+# (``tree_unobservable`` is an event verdict only when the second snapshot fails).
 _PATHS_HANDED_ON: str = "handed_on"
 _PATHS_NO_CORRECTION: str = "no_correction_made"
 _PATHS_STRAY: str = "stray_paths"
@@ -307,7 +307,8 @@ class SageCorrectionBounceHandler:
     Every dependency is optional -- the handler degrades gracefully when
     a dep is absent (skips the correction-cycle, returns COMPLETED with
     a skip reason). The full correction cycle requires ``backend``,
-    ``classifier``, ``git_workflow``, and ``pytest_runner``.
+    ``classifier`` and ``repo_path``; ``pytest_runner`` is needed to
+    confirm the correction, and ``git_workflow`` is accepted but unused.
     """
 
     def __init__(
@@ -592,6 +593,7 @@ class SageCorrectionBounceHandler:
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
+                escalation_reason="backend_unavailable",
                 error_message="sage_correction_bounce: backend unavailable",
             )
 
@@ -647,11 +649,28 @@ class SageCorrectionBounceHandler:
         # Step 2: find what the knight changed, from the tree itself, and hold
         # it to the knight card's write patterns. The stage commits nothing:
         # bard stages the paths handed on and makes the one commit.
+        async def announce(verdict: str, handed_on: list[str], stray: list[str]) -> None:
+            if self._event_bus is not None:
+                await self._event_bus.emit(
+                    CorrectionPathsChecked(
+                        session_id=envelope.envelope_id,
+                        sequence=0,
+                        stage_name=stage.name,
+                        verdict=verdict,
+                        handed_on=handed_on,
+                        stray=stray,
+                    )
+                )
+
         after = await asyncio.to_thread(_snapshot_tree, repo)
         if after is None:
+            await announce(_REASON_TREE_UNOBSERVABLE, [], [])
             return _unobservable(cycles_out, backend_cost)
+        # A path listed before and absent after was restored to its committed
+        # content: git no longer lists it, but it changed all the same.
         changed = sorted(
-            path for path, digest in after.items() if path not in before or before[path] != digest
+            {p for p, digest in after.items() if p not in before or before[p] != digest}
+            | (before.keys() - after.keys())
         )
         patterns = load_card("knight").writes.only
         stray = [path for path in changed if not _matches_any(path, patterns)]
@@ -661,17 +680,7 @@ class SageCorrectionBounceHandler:
             verdict_name, handed_on = _PATHS_STRAY, []
         else:
             verdict_name, handed_on = _PATHS_HANDED_ON, changed
-        if self._event_bus is not None:
-            await self._event_bus.emit(
-                CorrectionPathsChecked(
-                    session_id=envelope.envelope_id,
-                    sequence=0,
-                    stage_name=stage.name,
-                    verdict=verdict_name,
-                    handed_on=handed_on,
-                    stray=stray,
-                )
-            )
+        await announce(verdict_name, handed_on, stray)
         if verdict_name != _PATHS_HANDED_ON:
             return _CorrectionCycleOutcome(
                 status=TaskStatus.COMPLETED,
@@ -693,6 +702,7 @@ class SageCorrectionBounceHandler:
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
+                escalation_reason="no_rerun",
                 handed_on=tuple(handed_on),
                 cost_usd=backend_cost,
             )
@@ -729,6 +739,7 @@ class SageCorrectionBounceHandler:
             correction_verdict="escalated",
             cycles=cycles_out,
             escalated=True,
+            escalation_reason="rerun_red",
             handed_on=tuple(handed_on),
             cost_usd=backend_cost,
         )

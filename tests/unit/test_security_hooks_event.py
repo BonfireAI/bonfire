@@ -152,7 +152,10 @@ class TestAllowDoesNotEmit:
             session_id="s",
             agent_name="a",  # type: ignore[arg-type]
         )
-        for tool in ("Read", "Grep", "Glob", "WebSearch", "WebFetch"):
+        # Read/Grep/Glob left this list 2026-09-01: they are gated now, and a
+        # containment denial is SUPPOSED to emit. Their allowed case is covered
+        # in test_security_hooks_read_containment.py.
+        for tool in ("WebSearch", "WebFetch", "Task", "TodoWrite"):
             await hook(
                 {
                     "hook_event_name": "PreToolUse",

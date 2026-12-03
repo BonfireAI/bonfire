@@ -50,8 +50,12 @@ class TestMatcherRegexString:
 
         matcher_obj = matchers[0]
         matcher_regex = getattr(matcher_obj, "matcher", None)
-        assert matcher_regex == "Bash|Write|Edit", (
-            f"Ambiguity #5: matcher MUST be 'Bash|Write|Edit' unanchored. Got {matcher_regex!r}"
+        # UPDATED 2026-09-01: the gated set grew from Bash|Write|Edit to include
+# the read-shaped tools. Bonfire's write boundary protects the HOST from a
+# stage; it never bounded what a stage may READ into a prompt bound for a
+# remote model. The unanchored property this test exists for is unchanged.
+        assert matcher_regex == "Bash|Write|Edit|Read|Grep|Glob", (
+            f"matcher MUST be 'Bash|Write|Edit|Read|Grep|Glob' unanchored. Got {matcher_regex!r}"
         )
 
     def test_matcher_is_unanchored(self):
@@ -105,9 +109,6 @@ class TestHookBodyNarrow:
     @pytest.mark.parametrize(
         "tool_name",
         [
-            "Read",
-            "Grep",
-            "Glob",
             "WebSearch",
             "WebFetch",
             "Task",

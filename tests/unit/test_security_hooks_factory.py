@@ -133,13 +133,20 @@ class TestHookPassThrough:
 
     @pytest.mark.asyncio
     async def test_unrelated_tool_returns_empty(self):
-        """D6: Read/Grep/Glob/WebSearch pass through as ``{}``."""
+        """An ungated tool passes through as ``{}``.
+
+        This read ``/etc/passwd`` through ``Read`` and asserted it was allowed.
+        That was the contract while bonfire ran only in its own tree, where the
+        threat model was protecting the host from a stage's WRITES. Outside that
+        tree a read is egress, so Read/Grep/Glob are gated by containment and
+        the exemplar here is a tool that genuinely has no path to bound.
+        """
         hook = build_preexec_hook(SecurityHooksConfig())
         result = await hook(
             {
                 "hook_event_name": "PreToolUse",
-                "tool_name": "Read",
-                "tool_input": {"file_path": "/etc/passwd"},
+                "tool_name": "TodoWrite",
+                "tool_input": {"todos": []},
             },
             "tu1",
             {"signal": None},

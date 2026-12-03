@@ -203,8 +203,12 @@ class TestHookMatcherShape:
         assert len(matchers) == 1
         matcher = matchers[0]
         matcher_str = getattr(matcher, "matcher", None)
-        assert matcher_str == "Bash|Write|Edit", (
-            f"Ambiguity #5: matcher MUST be 'Bash|Write|Edit' unanchored. Got {matcher_str!r}"
+        # UPDATED 2026-09-01: the gated set grew from Bash|Write|Edit to include
+# the read-shaped tools. Bonfire's write boundary protects the HOST from a
+# stage; it never bounded what a stage may READ into a prompt bound for a
+# remote model. The unanchored property this test exists for is unchanged.
+        assert matcher_str == "Bash|Write|Edit|Read|Grep|Glob", (
+            f"matcher MUST be 'Bash|Write|Edit|Read|Grep|Glob' unanchored. Got {matcher_str!r}"
         )
 
     @pytest.mark.asyncio
@@ -244,7 +248,7 @@ class TestEnvelopeThreadedIntoHook:
 
         captured_args: dict = {}
 
-        def _capturing(config, *, bus, session_id, agent_name):
+        def _capturing(config, *, bus, session_id, agent_name, project_root=None):
             captured_args["config"] = config
             captured_args["bus"] = bus
             captured_args["session_id"] = session_id

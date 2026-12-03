@@ -277,6 +277,7 @@ class ClaudeSDKBackend:
                 options.security_hooks,
                 bus=self._bus,
                 envelope=envelope,
+                project_root=options.cwd or None,
             ),
             setting_sources=_resolve_setting_sources(options.cwd),
             thinking=thinking_config,

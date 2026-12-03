@@ -142,7 +142,7 @@ class UnconfiguredGitHubClient:
     Every attribute access returns a coroutine function that raises. The
     alternative — substituting ``MockGitHubClient`` — would let a pipeline
     report that it opened and merged a pull request that never existed, which
-    is precisely the failure mode this lane is here to remove. Refusing
+    is precisely the failure mode this change is here to remove. Refusing
     loudly at the call site keeps the handler's own error path (a ``FAILED``
     envelope naming the cause) intact.
     """
@@ -194,14 +194,14 @@ def build_default_gates(
     got before.
 
     They exist because the defaults are wrong for a monorepo whose apps each
-    carry their own virtual environment. Measured 2026-09-01 on such a tree:
+    carry their own virtual environment. Measured on such a tree:
     the repository root collects an unrelated template directory, and
     Bonfire's interpreter cannot import the app's own dependencies, so pytest
     exits 2 on a collection crash. Exit 2 is not a red — ``RedPhaseGate`` and
     ``VerificationGate`` both refuse to read it as either verdict — so all
     three suite-backed gates stop being able to OBSERVE rather than merely
     failing. A gate that cannot pass reports a verdict; a gate that cannot
-    observe halts the lane.
+    observe halts the run.
     """
     probe = (
         PytestSuiteProbe(

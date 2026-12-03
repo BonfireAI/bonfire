@@ -6,10 +6,9 @@
 The wizard card hands on ``[verdict, knowledge]`` in that order and stays unchecked
 until the flip. Its bundled must rule splits so the could-not-check rule stands alone.
 The rendered prompt names the form to write. The report forms below follow the
-wizard's real hand-backs, judged by Amendment 2 of the contract: a level two heading
-holding the word verdict counts, and the heading or its first non empty line must hold
-exactly one of PASS, FAIL or BLOCKING. Amendment 4 of the contract fixes the verdict
-rule's wording and drops the body's claim about a wizard record.
+wizard's real hand-backs: a level two heading holding the word verdict counts, and the
+heading or its first non empty line must hold exactly one of PASS, FAIL or BLOCKING.
+The card states the verdict rule's wording and makes no claim about a wizard record.
 """
 
 from __future__ import annotations
@@ -94,7 +93,7 @@ def test_wizard_has_one_words_rule_for_verdict_and_knowledge() -> None:
     )
 
 
-# Amendment 4, 20:56, item 5: the card says only what the check holds.
+# The card says only what the check holds.
 _THREE_WORDS = "PASS, FAIL or BLOCKING"
 _RECORD_CLAIM = "is not filed as a wizard record"
 
@@ -150,7 +149,7 @@ _PASSING = {
     ),
     "heading_blocking_knowledge": (
         "## Verdict: BLOCKING\n\nOne wall rule names a test that does not exist.\n\n"
-        "## Knowledge\n\nThe census counts the verdict rule with the section rules.\n"
+        "## Knowledge\n\nThe tally counts the verdict rule with the section rules.\n"
     ),
     "verdict_inside_a_level_two_heading": (
         "## Wizard verdict on b5416caa: PASS, with two minor notes\n\n"

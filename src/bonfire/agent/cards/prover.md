@@ -22,12 +22,14 @@ never:
       Change files through a shell command, or run git merge or a force push. You hold
       Bash, so this route is kept by words alone.
     enforced: words
-  - text: Read the trees the path fence denies with Read, Grep or Glob.
-    enforced: wall
-    by: path_fence
-    "on": [agent_tool]
-    test: workspace:projects/bin/test-layer-c-boundary.py
-  - text: Read the trees the path fence denies through the shell. You hold Bash, so this route is a speed bump, not a wall.
+  - text: >-
+      Read outside the folders you were given. When Bonfire dispatches you, its hook keeps
+      Read, Grep and Glob inside the working folder; elsewhere, and for any narrower fence,
+      this rests on words.
+    enforced: words
+  - text: >-
+      Read outside the folders you were given through the shell. Nothing in Bonfire stops this
+      either; you hold Bash.
     enforced: words
 tools: [Read, Bash, Grep, Glob]
 limits:

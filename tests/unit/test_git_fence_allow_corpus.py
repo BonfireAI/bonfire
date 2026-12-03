@@ -1,11 +1,11 @@
 """RED contract tests: the census corpus passes the allow list fence.
 
-CENSUS_FORMS holds, for every allowed verb in agent-git-census.txt (21,524
-agent git invocations, 30 days), its three most used option forms as counted
-there, fewer where the census shows fewer. Census rows that are tokenizer
-artefacts (``--short)``, ``diff)``, ``repository``, ``$G``) and verbs the
-contract refuses (merge, rebase, push) are left out. CONTRACT_EXTRAS is the
-contract's Tests item 2 list verbatim, push excepted: agents no longer push.
+CENSUS_FORMS holds, for every allowed verb in a 30 day log of 21,524 agent git
+invocations, its three most used option forms as counted there, fewer where the
+census shows fewer. Census rows that are tokenizer artefacts (``--short)``,
+``diff)``, ``repository``, ``$G``) and verbs the fence refuses (merge, rebase,
+push) are left out. CONTRACT_EXTRAS adds forms the fence must also accept beyond
+the counted ones; push is left out, since agents never push.
 HOOK_SAMPLE is 20 of these driven through Bonfire's pre-exec hook, as
 test_security_hooks_git_fence.py drives it.
 """
@@ -86,7 +86,7 @@ CONTRACT_EXTRAS: list[str] = [
     'grep -rn "git merge" .',
 ]
 
-# Refused since 2026-12-02: an unattributed git word beside a forbidden word fails closed.
+# Refused: an unattributed git word beside a forbidden word fails closed.
 CONTRACT_EXTRAS_REFUSED: list[str] = ["echo git merge"]
 
 CORPUS: list[str] = [form for _, _, forms in CENSUS_FORMS for form in forms] + CONTRACT_EXTRAS

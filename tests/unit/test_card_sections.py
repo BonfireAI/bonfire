@@ -10,8 +10,8 @@ when it starts with the name and a word boundary follows. ``_``, ``-`` and one s
 alike, exactly one between words, and case is ignored. A word inside a sentence never
 counts. The answer keeps card order.
 
-The forms follow the workspace gate's matcher, which the foreman ran these cases
-against; this file's writer could not read that gate (path fence).
+The forms follow the matcher of a report gate a host may run outside Bonfire; these
+cases were checked against it by hand.
 """
 
 from __future__ import annotations

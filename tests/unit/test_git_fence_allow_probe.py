@@ -1,6 +1,6 @@
-"""RED contract tests: the foreman's hand probe of the green fence (amendment 15:18).
+"""RED contract tests: cases found by probing the allow list fence by hand.
 
-Items 1 to 3 of the amendment: the stash subcommand is the first non-option
+Three rules: the stash subcommand is the first non-option
 argument, a run time command word before a git verb name is refused, and sudo
 is a prefix. Every rule id is a literal.
 """

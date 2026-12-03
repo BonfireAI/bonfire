@@ -489,14 +489,14 @@ def test_help_text_names_what_the_default_workflow_requires() -> None:
 # ---------------------------------------------------------------------------
 # The suite probe must be aimable at the app, not at the repository root.
 #
-# Measured on 2026-09-01 against a monorepo whose apps each carry their own
+# Measured against a monorepo whose apps each carry their own
 # ``.venv``: the three suite-backed gates (``test_pass``, ``red_phase``,
 # ``verification``) share one ``PytestSuiteProbe`` built with the repository
 # root and ``sys.executable`` -- Bonfire's own interpreter. Against such a
 # repository the probe does not merely fail, it cannot OBSERVE: pytest exits 2
 # on a collection crash, and ``RedPhaseGate`` and ``VerificationGate`` both
 # correctly refuse to read exit 2 as either red or green. A gate that cannot
-# pass reports a verdict; a gate that cannot observe halts the lane.
+# pass reports a verdict; a gate that cannot observe halts the run.
 #
 #   <repo root>/.venv/bin/python -m pytest -q          10 errors in 0.09s
 #   <app root>/.venv/bin/python  -m pytest -q           9 errors in 0.11s

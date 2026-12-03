@@ -23,10 +23,11 @@ if TYPE_CHECKING:
 
 __all__ = ["PENDING_RULING", "CardCeilingBackend", "load_card", "wrap_backend"]
 
-# (card role, tool) -> the reason the tool is kept past the card until a ruling lands.
+# (card role, tool) -> the reason the tool is kept past the card until a decision lands.
 PENDING_RULING: dict[tuple[str, str], str] = {
     ("sage", "Edit"): (
-        "the sage correction stage edits what it judges; waiting on the owner's ruling, 2026-12-02"
+        "the sage correction stage edits what it judges; "
+        "kept pending a decision on whether a judge may edit"
     ),
 }
 

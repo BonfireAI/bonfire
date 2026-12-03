@@ -140,7 +140,7 @@ class TestAllowDoesNotEmit:
             f"Safe command {cmd!r} MUST NOT emit SecurityDenied — would flood bus."
         )
 
-    # Denied since 2026-12-02: never a force push, lease included.
+    # Denied: never a force push, lease included.
     @pytest.mark.asyncio
     async def test_force_with_lease_denied_and_emits(self):
         from bonfire.models.events import SecurityDenied
@@ -162,7 +162,7 @@ class TestAllowDoesNotEmit:
             session_id="s",
             agent_name="a",  # type: ignore[arg-type]
         )
-        # Read/Grep/Glob left this list 2026-09-01: they are gated now, and a
+        # Read, Grep and Glob are not in this list: they are gated, and a
         # containment denial is SUPPOSED to emit. Their allowed case is covered
         # in test_security_hooks_read_containment.py.
         for tool in ("WebSearch", "WebFetch", "Task", "TodoWrite"):

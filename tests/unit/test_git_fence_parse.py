@@ -67,7 +67,7 @@ class TestUnbalancedQuotes:
             ("git push '--force origin x", "GF.4-push-force"),
             ('git push "origin +x', "GF.4-push-force"),
             ('gh pr merge "5', "GF.7-gh-merge"),
-            # Moved from the fragment list since 2026-12-02: agents never push.
+            # Agents never push, so any push is GF.8-not-allowed.
             ('echo hi && git push "origin', "GF.8-not-allowed"),
         ],
     )
@@ -210,7 +210,7 @@ class TestCommandWord:
     def test_other_command_words_are_not_git(self, segment: str):
         assert git_denial(segment) is None
 
-    # Refused since 2026-12-02: an unattributed git word beside a forbidden word fails closed.
+    # Refused: an unattributed git word beside a forbidden word fails closed.
     def test_echo_git_merge_is_refused_by_the_backstop(self):
         assert _rule_id("echo git merge main") == "GF.9-unattributed-git"
 
@@ -220,7 +220,7 @@ class TestGlobalOptionsWithValue:
         "segment",
         [
             "git -C /x merge y",
-            # Safe key since 2026-12-02: a=b is off the -c safe list and gives GF.1-config.
+            # A safe key: a=b is off the -c safe list and gives GF.1-config.
             "git -c color.ui=never merge y",
             "git --git-dir /x/.git merge y",
             "git --git-dir=/x/.git merge y",
@@ -228,7 +228,7 @@ class TestGlobalOptionsWithValue:
             "git --work-tree=/x merge y",
             "git --namespace n merge y",
             "git --namespace=n merge y",
-            # Safe keys since 2026-12-02: a.b is off the safe list and gives GF.1-config.
+            # Safe keys: a.b is off the safe list and gives GF.1-config.
             "git --config-env color.ui=ENVVAR merge y",
             "git --config-env=core.pager=ENVVAR merge y",
             "git --exec-path=/x merge y",
@@ -243,7 +243,7 @@ class TestGlobalOptionsWithValue:
         assert git_denial("git -C merge status") is None
 
     def test_options_stack(self):
-        # Safe key since 2026-12-02: with a=b the -c rule fires first, GF.1-config.
+        # A safe key: with a=b the -c rule fires first, GF.1-config.
         segment = "git -C /x -c color.ui=never --git-dir=/x/.git --no-pager merge y"
         assert _rule_id(segment) == "GF.2-merge"
 
@@ -323,8 +323,8 @@ print("RESET=" + module.git_denial("git -C /x reset --hard")[0])
 
 
 class TestLoadableAlone:
-    """Seat ruling 13:28: the workspace agent hook loads this file by path
-    under a python3 that has no pydantic."""
+    """Other hooks may load this file by path, under a python3 that has no
+    pydantic."""
 
     def test_git_fence_file_exists(self):
         assert GIT_FENCE_PATH.is_file(), f"missing {GIT_FENCE_PATH}"

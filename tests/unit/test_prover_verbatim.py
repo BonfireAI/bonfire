@@ -3,7 +3,6 @@
 
 """RED: the prover quotes its run's summary line word for word.
 
-Contract: ``cards-1-20261202/contract-prover-quote.md``, section "The card (Bonfire)".
 ``hands_on`` gains an optional ``verbatim`` key naming one of the card's own sections;
 the loader refuses any other value with an error naming the key. The prover card sets
 ``verbatim: summary_line``, its quote rule stays words and names the report gate, and

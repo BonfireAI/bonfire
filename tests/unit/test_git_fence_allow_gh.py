@@ -1,6 +1,6 @@
 """RED contract tests: the allow list fence for gh.
 
-Agents read through gh and never write: the seat opens pull requests. A merge
+Agents read through gh and never write: a person opens pull requests. A merge
 is GF.7-gh-merge, every other refusal GF.8-not-allowed. Every rule id is a
 literal.
 """

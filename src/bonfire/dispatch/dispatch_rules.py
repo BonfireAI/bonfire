@@ -85,7 +85,7 @@ class DispatchRules(BaseModel):
 
     # Documentation carried in the file itself. JSON has no comments, and a
     # rules file that cannot state which tier a rule belongs to invites the
-    # misdescription AMENDMENT-002 section 2 forbids. These fields are read by
+    # misdescription of which tier a rule belongs to. These fields are read by
     # people and by nothing else: agent_option_kwargs() does not return them,
     # and a test asserts that, so documentation can never become policy.
     created: str | None = None
@@ -126,10 +126,10 @@ def load_dispatch_rules(path: str | Path) -> DispatchRules:
     except ValidationError as exc:
         raise DispatchRulesError(f"{p} is not a valid rules object: {exc}") from exc
 
-    # The settings channel is the only one that reaches a sandboxed Bash - the
-    # canary 8 grid measured options/Bash/sandbox-on leaking while
-    # settings/Bash/sandbox-on denied. So a settings path that does not resolve
-    # is a boundary the caller believes it has and does not, and it must not
+    # The settings channel is the only one that reaches a sandboxed Bash - a
+    # measured grid showed rules passed as options leaking with Bash and the
+    # sandbox on, while rules passed as settings denied. So a settings path
+    # that does not resolve is a boundary the caller believes it has and does not, and it must not
     # reach a dispatch.
     if rules.settings is not None:
         candidate = Path(rules.settings)
@@ -138,7 +138,7 @@ def load_dispatch_rules(path: str | Path) -> DispatchRules:
         # Absolute, always. A dispatch runs with its cwd set to a worktree
         # outside this repository, so a relative path would be resolved against
         # THAT directory, fail to exist, and leave the run without the one
-        # channel a sandboxed Bash obeys - silently reproducing canary cell 8d.
+        # channel a sandboxed Bash obeys - silently reproducing that leak.
         candidate = candidate.resolve()
         if not candidate.is_file():
             raise DispatchRulesError(

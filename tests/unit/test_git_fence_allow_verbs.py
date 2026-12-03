@@ -1,7 +1,7 @@
 """RED contract tests: the allow list fence, git verb by verb.
 
-Seat's change 1 (no agent push), change 3 (no hook skipped on commit) and the
-15:04 ordering are applied. The C2 ids are copied from security_patterns.py;
+No agent pushes, no commit skips a hook, and the shell rules run before any
+verb is judged. The C2 ids are copied from security_patterns.py;
 where a C2 regex cannot see a refused form, the note beside the case says
 which id the contract implies instead. Every rule id is a literal.
 """
@@ -165,7 +165,7 @@ WRITE_FORMS_ALLOWED: list[str] = [
 ]
 
 
-# Ordering 15:04: a refused commit form is GF.8-not-allowed.
+# A refused commit form is GF.8-not-allowed.
 COMMIT_SKIPS_HOOKS: list[str] = [
     "git commit --no-verify -m x",
     "git commit -n -m x",
@@ -175,7 +175,7 @@ COMMIT_SKIPS_HOOKS: list[str] = [
     "git commit -m x --no-verify",
     "git -C /x commit --no-verify -m x",
     "git commit -q -n -F /tmp/m",
-    # Knight's own requirement: git takes an unambiguous long option prefix.
+    # Also required: git takes an unambiguous long option prefix.
     "git commit --no-verif -m x",
 ]
 
@@ -208,7 +208,7 @@ C2_REFUSED: list[tuple[str, str]] = [
 WRITE_FORMS_REFUSED_GF8: list[str] = [
     "git checkout -f x",
     "git checkout --force x",
-    # Knight's own requirement: a short cluster holding f is -f.
+    # Also required: a short cluster holding f is -f.
     "git checkout -qf x",
     "git switch -f x",
     "git switch --force x",
@@ -360,7 +360,7 @@ def test_the_specific_ids_are_checked_before_gf8(segment: str, rule_id: str):
     assert _rule_id(segment) == rule_id
 
 
-# Seat's change 1: no agent pushes, in any form.
+# No agent pushes, in any form.
 PUSH_PLAIN: list[str] = [
     "git push",
     "git push origin",
@@ -415,7 +415,7 @@ PUSH_DELETE: list[str] = [
     "git push origin :x",
     "git push origin :refs/heads/x",
     "git push --prune origin",
-    # Knight's own requirement: an abbreviated --delete is a delete form.
+    # Also required: an abbreviated --delete is a delete form.
     "git push --delet origin x",
 ]
 

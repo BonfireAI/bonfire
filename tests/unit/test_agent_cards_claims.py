@@ -1,7 +1,6 @@
 """RED: the packaged cards say only what is true.
 
-Contract: ``cards-1-20261202/contract-cards.md``, the 17:1x amendment items 2,
-3, 4 and 6: a wall names where it holds, a shell route is words, the scout's
+A wall names where it holds, a rule no Bonfire test proves is words, the scout's
 claims match its tools, and every rule speaks to the agent in the second person.
 """
 
@@ -41,7 +40,7 @@ def _walls(by: tuple[str, ...]):
 
 
 # ---------------------------------------------------------------------------
-# Item 2: a wall says where it holds
+# A wall says where it holds
 # ---------------------------------------------------------------------------
 
 
@@ -53,61 +52,76 @@ def test_tool_walls_hold_on_the_agent_tool_and_the_engine() -> None:
         assert on == ["agent_tool", "engine"], f"{role}: tools wall {rule.text!r} has on={on}"
 
 
-def test_fence_and_hook_walls_hold_on_the_agent_tool_only() -> None:
-    walls = _walls(("path_fence", "hook"))
-    assert walls, "no card carries a path_fence or hook wall"
-    for role, rule in walls:
-        on = list(getattr(rule, "on", None) or ())
-        assert on == ["agent_tool"], f"{role}: {rule.by} wall {rule.text!r} has on={on}"
-
-
 # ---------------------------------------------------------------------------
-# Item 3: a shell route is words, the file tool route a wall
+# No path fence or hook wall on a card
 # ---------------------------------------------------------------------------
+# Bonfire's own read containment hook keeps reads inside the working folder. The
+# path rule on a card is broader than that folder, so no Bonfire test proves it
+# and the card keeps it as words. The same holds for the foreman's hook rules.
+
+_PATH_RULE_ROLES = ("knight", "prover", "scout", "warrior", "wizard")
 
 
-def test_no_fence_or_hook_wall_mentions_the_shell() -> None:
-    for role, rule in _walls(("path_fence", "hook")):
-        assert "shell" not in rule.text.lower(), (
-            f"{role}: {rule.by} wall {rule.text!r} claims the shell route; it is words"
+def test_no_card_carries_a_path_fence_or_hook_wall() -> None:
+    assert _walls(("tools",)), "no card carries a tools wall; the wall population is empty"
+    outside = _walls(("path_fence", "hook"))
+    held = [f"{role}: {rule.text!r} by {rule.by}" for role, rule in outside]
+    assert held == [], f"walls held outside Bonfire must be words rules: {held}"
+
+
+def _path_rules(role: str):
+    # The rules on reading outside the given folders are the card's never rules that
+    # open with "Read": one on knight, scout and wizard; two on warrior and prover,
+    # which hold Bash, one for the file tools and one for the shell.
+    return [rule for rule in load_card(role).never if rule.text.startswith("Read")]
+
+
+_PATH_RULE_COUNT = {"knight": 1, "scout": 1, "wizard": 1, "warrior": 2, "prover": 2}
+
+
+@pytest.mark.parametrize("role", _PATH_RULE_ROLES)
+def test_the_path_rule_exists_and_is_words(role: str) -> None:
+    rules = _path_rules(role)
+    texts = [r.text for r in rules]
+    want = _PATH_RULE_COUNT[role]
+    assert len(rules) == want, (
+        f"{role}.md has {len(rules)} never rules opening with 'Read', wants {want}: {texts}"
+    )
+    shell = [r for r in rules if "through the shell" in r.text]
+    want_shell = 1 if want == 2 else 0
+    assert len(shell) == want_shell, (
+        f"{role}.md has {len(shell)} path rules naming 'through the shell', "
+        f"wants {want_shell}: {texts}"
+    )
+    for rule in rules:
+        assert rule.enforced == "words", (
+            f"{role}: {rule.text!r} is {rule.enforced!r}; no Bonfire test proves it, so 'words'"
+        )
+        assert "Bonfire" in rule.text, (
+            f"{role}: {rule.text!r} does not say plainly that nothing in Bonfire stops it"
         )
 
 
-@pytest.mark.parametrize("role", ("warrior", "prover"))
-def test_path_fence_is_split_into_a_file_tool_wall_and_a_shell_words_rule(role: str) -> None:
-    path_rules = [
-        rule
-        for rule in _rules(load_card(role))
-        if rule.by == "path_fence" or "path fence" in rule.text.lower()
-    ]
-    assert len(path_rules) == 2, (
-        f"{role}.md has {len(path_rules)} path fence rules, wants a wall and a words rule: "
-        f"{[r.text for r in path_rules]}"
-    )
-    walls = [r for r in path_rules if r.enforced == "wall"]
-    words = [r for r in path_rules if r.enforced == "words"]
-    assert len(walls) == 1 and len(words) == 1, f"{role}: path fence rules {path_rules}"
-    wall, word = walls[0], words[0]
-    assert wall.by == "path_fence", f"{role}: path fence wall is by {wall.by!r}"
-    for tool in ("Read", "Grep", "Glob"):
-        assert tool in wall.text, f"{role}: path fence wall {wall.text!r} does not name {tool}"
-    assert "shell" in word.text.lower(), f"{role}: path fence words {word.text!r} name no shell"
-
-
-def test_foreman_code_tree_is_a_file_tool_wall_and_a_shell_words_rule() -> None:
+def test_foreman_code_tree_rules_are_words() -> None:
     tree = [r for r in _rules(load_card("foreman")) if "code tree" in r.text.lower()]
-    walls = [r for r in tree if r.enforced == "wall"]
-    words = [r for r in tree if r.enforced == "words"]
-    assert len(walls) == 1 and len(words) == 1, (
-        f"foreman.md code tree rules, wants one wall and one words: {[r.text for r in tree]}"
+    assert tree, "foreman.md has no rule naming a code tree"
+    held = [f"{r.text!r} is {r.enforced!r}" for r in tree if r.enforced != "words"]
+    assert held == [], f"foreman code tree rules must be words; no Bonfire test proves: {held}"
+    tool = [r for r in tree if "file tools" in r.text]
+    texts = [r.text for r in tree]
+    assert tool, f"foreman.md has no code tree rule naming the file tools: {texts}"
+    assert "Bonfire" in tool[0].text, (
+        f"foreman: {tool[0].text!r} does not say plainly that nothing in Bonfire stops it"
     )
-    assert walls[0].by == "hook", f"foreman: code tree wall is by {walls[0].by!r}"
-    assert "file tools" in walls[0].text, f"foreman: wall {walls[0].text!r} names no file tools"
-    assert "shell" in words[0].text.lower(), f"foreman: words {words[0].text!r} name no shell"
+    shell = [r for r in tree if "through the shell" in r.text]
+    assert len(shell) == 1, (
+        f"foreman.md has {len(shell)} code tree rules naming 'through the shell', wants 1: {texts}"
+    )
+    assert shell[0].enforced == "words", f"foreman: {shell[0].text!r} is {shell[0].enforced!r}"
 
 
 # ---------------------------------------------------------------------------
-# Item 4: the scout holds Write, and its card says so
+# The scout holds Write, and its card says so
 # ---------------------------------------------------------------------------
 
 
@@ -126,7 +140,7 @@ def test_scout_role_text_does_not_claim_read_only_tools() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Item 6: rules speak to the agent
+# Rules speak to the agent
 # ---------------------------------------------------------------------------
 
 

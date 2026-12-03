@@ -9,8 +9,9 @@
 wrapped backend to the engine and to every handler, so the wizard and the sage
 correction stage are capped too.
 
-The sage stage keeps its Edit tonight through ``PENDING_RULING``, listed under the
-event's ``pending``. The strict expected failure below waits on the owner's ruling.
+The sage stage keeps its Edit for now through ``PENDING_RULING``, listed under the
+event's ``pending``. The strict expected failure below is pending a decision on
+whether a judge may edit.
 
 Seams this file assumes (the test writer's choice, not the contract's):
 ``wrap_backend(backend, *, bus)`` is the one way to wrap, returning an already wrapped
@@ -39,7 +40,7 @@ from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
 
 _CEILING = "card.ceiling"
-_PENDING_REASON = "waiting on the owner's ruling on the sage stage's Edit, 2026-12-02"
+_PENDING_REASON = "pending a decision on whether the sage correction stage may edit"
 
 
 def _report(role: Any) -> str:
@@ -207,8 +208,8 @@ def test_the_pending_map_holds_one_named_allowance() -> None:
     from bonfire.dispatch.card_ceiling import PENDING_RULING
 
     assert set(PENDING_RULING) == {("sage", "Edit")}, f"allowances: {sorted(PENDING_RULING)}"
-    assert "owner's ruling" in PENDING_RULING[("sage", "Edit")], (
-        "the allowance does not say whose ruling it waits on"
+    assert "pending a decision" in PENDING_RULING[("sage", "Edit")], (
+        f"the allowance lacks 'pending a decision': {PENDING_RULING[('sage', 'Edit')]!r}"
     )
 
 
@@ -339,7 +340,7 @@ async def _run_sage_correction(inner: _Recorder, *, raw: bool = False) -> list[B
     return seen
 
 
-async def test_tonight_the_sage_correction_keeps_edit_and_the_event_lists_it_pending() -> None:
+async def test_the_sage_correction_keeps_edit_and_the_event_lists_it_pending() -> None:
     from bonfire.dispatch.card_ceiling import PENDING_RULING
     from bonfire.handlers.sage_dispatch_options import SageCorrectionDispatchOptions
 
@@ -362,7 +363,7 @@ async def test_the_sage_correction_reaches_the_backend_without_edit() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Amendment 20:12: each constructor wraps the backend it is given, once
+# Each constructor wraps the backend it is given, once
 # ---------------------------------------------------------------------------
 
 

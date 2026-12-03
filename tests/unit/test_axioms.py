@@ -3,8 +3,8 @@
 
 """The axiom block and the role block must REACH the options, or they are prose.
 
-The owner ruled 2026-09-01 that the cadre runs as one pipeline and that agents inherit
-their prompts and keep their axioms. Before that ruling, measured: system_prompt
+The stages run as one pipeline, and each agent inherits its prompt and keeps the shared
+axioms. Before this module, measured: system_prompt
 was never set anywhere in src/, the prompt compiler was assigned and never read,
 and role differentiation was the tool list alone.
 """
@@ -32,13 +32,13 @@ class TestTheAxiomBlockItself:
 
     def test_it_carries_no_path(self):
         """Principles, no material. A system prompt is sent on every stage."""
-        assert "/home/" not in AXIOMS
-        assert "dealer" not in AXIOMS.lower()
-        assert "wp-content" not in AXIOMS.lower()
+        for forbidden in ("/home/", "/Users/", "C:\\"):
+            assert forbidden not in AXIOMS, f"the axioms carry an absolute path: {forbidden!r}"
 
-    def test_it_carries_no_repository_or_product_name(self):
-        for forbidden in ("ai-poc", "dap-core", "oceanwp", "manage-", "bitbucket"):
-            assert forbidden not in AXIOMS.lower(), forbidden
+    def test_it_carries_no_address_or_hosting_name(self):
+        """No URL, no email address, no code host: markers of project specific material."""
+        for forbidden in ("://", "@", "github.com", "gitlab", "bitbucket"):
+            assert forbidden not in AXIOMS.lower(), f"the axioms carry {forbidden!r}"
 
 
 class TestComposition:
@@ -58,10 +58,10 @@ class TestComposition:
         assert prov["role_block_found"] is True
 
     def test_a_role_without_a_template_still_composes_and_says_so(self):
-        """prover -> verifier has no packaged template. Measured 2026-09-01.
+        """prover -> verifier has no packaged template.
 
         A missing role block must not silently mean "no identity", and must not
-        block the rung either. It composes with axioms only and reports the gap
+        block the run either. It composes with axioms only and reports the gap
         so a gate can count it.
         """
         prompt, prov = compose_system_prompt("prover")

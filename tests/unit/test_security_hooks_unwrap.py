@@ -368,7 +368,7 @@ class TestWrappedSafeCommands:
         result = await _run("nohup python long_job.py &")
         assert result == {}
 
-    # Denied since 2026-12-02: never a force push, lease included.
+    # Denied: never a force push, lease included.
     @pytest.mark.asyncio
     async def test_git_force_with_lease_denied(self):
         result = await _run("git push --force-with-lease origin feat")

@@ -1,9 +1,9 @@
 """RED contract tests: the allow list fence, shell level rules 1 to 6.
 
-These run before any verb is judged (ordering ruled 15:04): a -c key off the
+These run before any verb is judged: a -c key off the
 safe list is GF.1-config whatever the verb. WIZARD_SECOND_PASS is the 14
-spellings of the debt file's first paragraph, each with the id the contract
-implies. Every rule id is a literal.
+spellings found on a second review pass, each with the id the fence's rules
+imply. Every rule id is a literal.
 """
 
 from __future__ import annotations
@@ -148,13 +148,13 @@ def test_git_named_later_by_another_command_is_not_git(segment: str):
     assert git_denial(segment) is None
 
 
-# Refused since 2026-12-02: an unattributed git word beside a forbidden word fails closed.
+# Refused: an unattributed git word beside a forbidden word fails closed.
 @pytest.mark.parametrize("segment", ["echo git merge", "echo git merge main"])
 def test_git_named_later_beside_a_forbidden_word_is_refused(segment: str):
     assert _rule_id(segment) == "GF.9-unattributed-git"
 
 
-# Rule 4: the -c and --config-env safe list, seat's change 2 applied.
+# Rule 4: the -c and --config-env safe list; identity keys are off it.
 SAFE_CONFIG_KEYS: list[str] = [
     "git -c color.ui=never status",
     "git -c color.diff=false diff",
@@ -189,7 +189,7 @@ UNSAFE_CONFIG_KEYS: list[str] = [
     "git --config-env=user.name=NAME commit -m y",
 ]
 
-# Ordering 15:04: an unsafe key outranks the verb's own id.
+# Shell rules run first: an unsafe key outranks the verb's own id.
 UNSAFE_KEY_BEFORE_A_REFUSED_VERB: list[str] = [
     "git -c a=b merge main",
     "git -c a=b push -f",
@@ -235,7 +235,7 @@ def test_an_unknown_global_option_is_gf0(segment: str):
     assert _rule_id(segment) == "GF.0-unknown-global-option"
 
 
-# Rule 5: the config and identity environment, seat's change 2 applied.
+# Rule 5: the config and identity environment; identity is the global config's.
 CONFIG_ENVIRONMENT: list[str] = [
     "GIT_CONFIG_COUNT=1 git status",
     "GIT_CONFIG=x git status",

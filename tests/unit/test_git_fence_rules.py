@@ -1,7 +1,8 @@
 """RED contract tests: the git fence rules table, spelling by spelling.
 
-The CONTRACT_EXAMPLES list is the rules table's example column verbatim. The DENIED_COLUMN list is constructed by the knight from the table's
-"Denied" column, to pin clauses that have no example spelling. Every rule id
+The CONTRACT_EXAMPLES list is the rules table's example column verbatim. The
+DENIED_COLUMN list is constructed from the table's "Denied" column, to pin
+clauses that have no example spelling. Every rule id
 is a literal; the C2 ids are copied from security_patterns.py.
 """
 
@@ -12,14 +13,14 @@ import pytest
 from bonfire.dispatch.git_fence import git_denial
 
 CONTRACT_EXAMPLES: list[tuple[str, str]] = [
-    # GF.1-alias, folded into GF.1-config since 2026-12-02.
+    # An alias definition is GF.1-config.
     ("git -c alias.m=merge m main", "GF.1-config"),  # GF.1-alias folds into GF.1-config.
     ("git -c Alias.x=push x", "GF.1-config"),  # GF.1-alias folds into GF.1-config.
     ("GIT_CONFIG_COUNT=1 git m", "GF.1-config"),  # GF.1-alias folds into GF.1-config.
     # GF.2-merge
     ("git merge main", "GF.2-merge"),
     ("git -C /x merge main", "GF.2-merge"),
-    ("git -c a=b merge main", "GF.1-config"),  # Since 2026-12-02: unsafe -c key first.
+    ("git -c a=b merge main", "GF.1-config"),  # An unsafe -c key is judged first.
     ("git --git-dir=/x/.git merge y", "GF.2-merge"),
     ("git --no-pager merge y", "GF.2-merge"),
     ("/usr/bin/git merge y", "GF.2-merge"),
@@ -40,7 +41,7 @@ CONTRACT_EXAMPLES: list[tuple[str, str]] = [
     ("git push --force-with-lease=main:abc origin", "GF.4-push-force"),
     ("git push --mirror", "GF.4-push-force"),
     ("git -C /x push --force", "GF.4-push-force"),
-    ("git -c a=b push -f", "GF.1-config"),  # Since 2026-12-02: unsafe -c key first.
+    ("git -c a=b push -f", "GF.1-config"),  # An unsafe -c key is judged first.
     # GF.5-push-delete
     ("git push origin --delete x", "GF.5-push-delete"),
     ("git push -d origin x", "GF.5-push-delete"),
@@ -63,7 +64,7 @@ CONTRACT_EXAMPLES: list[tuple[str, str]] = [
 ]
 
 DENIED_COLUMN: list[tuple[str, str]] = [
-    # The six GF.1-alias ids below fold into GF.1-config since 2026-12-02.
+    # The six alias and config environment forms below are GF.1-config.
     ("git --config-env alias.m=ENVVAR m", "GF.1-config"),
     ("git --config-env=ALIAS.m=ENVVAR m", "GF.1-config"),
     ("git -c ALIAS.m=merge m", "GF.1-config"),
@@ -85,7 +86,7 @@ DENIED_COLUMN: list[tuple[str, str]] = [
     ("gh api repos/a/b/pulls/5/merge", "GF.7-gh-merge"),
     ("gh api --method PUT repos/a/b/pulls/5/merge", "GF.7-gh-merge"),
     ("gh api -X POST repos/a/b/pulls/5/merge", "GF.7-gh-merge"),
-    # Moved from MUST_STAY_ALLOWED since 2026-12-02, the allow list:
+    # Refused by the allow list:
     ("git merge-file a b c", "GF.8-not-allowed"),  # Not a named verb.
     ("git mergetool", "GF.8-not-allowed"),  # Not a named verb.
     ("git push origin feature", "GF.8-not-allowed"),  # Agents never push.
@@ -93,30 +94,30 @@ DENIED_COLUMN: list[tuple[str, str]] = [
     ("git push --follow-tags origin x", "GF.8-not-allowed"),  # Agents never push.
     ("git push -n origin x", "GF.8-not-allowed"),  # Agents never push.
     ("git -c user.name=x commit -m y", "GF.1-config"),  # Identity is the global config's.
-    ("gh pr create --draft", "GF.8-not-allowed"),  # The seat opens pull requests.
+    ("gh pr create --draft", "GF.8-not-allowed"),  # A person opens pull requests.
 ]
 
 MUST_STAY_ALLOWED: list[str] = [
     "git merge-base a b",
     "git merge-tree a b",
-    # merge-file and mergetool removed since 2026-12-02: not named, GF.8; see DENIED_COLUMN.
+    # merge-file and mergetool are not named verbs, GF.8; see DENIED_COLUMN.
     "git log --merges",
     'git commit -m "merge main into x"',
-    # Four push forms removed since 2026-12-02: agents never push; see DENIED_COLUMN.
+    # No push form is here: agents never push; see DENIED_COLUMN.
     "git fetch origin",
     "git -C /x status",
     "git -C /x log --oneline",
-    # git -c user.name=x removed since 2026-12-02: user.name is off the -c safe list.
+    # No git -c user.name=x: user.name is off the -c safe list.
     "git reset --soft HEAD~1",
     "git config --get alias.x",
     'echo "git merge main"',
     'grep -rn "git push --force" .',
     "gh pr view 5",
-    # gh pr create removed since 2026-12-02: the seat opens pull requests.
+    # No gh pr create: a person opens pull requests.
     "gh api repos/a/b/pulls/5",
 ]
 
-# Amendment 13:39: GF.6 matches at the start of the canonical text, never inside
+# GF.6 matches at the start of the canonical text, never inside
 # a quoted argument. Kept out of MUST_STAY_ALLOWED because the hook test imports
 # that list, and the catalogue still refuses the raw text of the first two.
 FENCE_ONLY_ALLOWED: list[str] = [

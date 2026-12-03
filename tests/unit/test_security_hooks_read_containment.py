@@ -6,8 +6,8 @@ deny-by-default prefix list for ``Write``/``Edit`` over credential paths, and
 pattern screening for ``Bash``. That is a write boundary. It says nothing about
 which files may be READ into a prompt bound for a remote model.
 
-Measured 2026-09-01 on the first implementation of bonfire outside its own
-tree: ``Read`` was inspected at zero sites, and every one of the eight roles in
+On the first implementation of bonfire outside its own tree: ``Read`` was
+inspected at zero sites, and every one of the eight roles in
 the tool-policy floor holds ``Read`` AND ``Grep``, six of them ``Glob``. Grep
 returns file contents, so gating ``Read`` alone would have been theatre.
 

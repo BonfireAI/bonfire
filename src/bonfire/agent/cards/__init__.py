@@ -41,7 +41,7 @@ _TOP_KEYS = (
     "role version purpose model gets must never tools limits hands_on".split()
 )  # every key is required
 _ON = ("agent_tool", "engine")
-_TEST = re.compile(r"tests/[^:\s]+\.py::\w+|workspace:\S+")
+_TEST = re.compile(r"tests/[^:\s]+\.py::\w+")
 _FILE = re.compile(r"\A---\n(.*?)^---\n(.*)\Z", re.DOTALL | re.MULTILINE)
 
 
@@ -138,7 +138,7 @@ def _rule(name: str, key: str, value: Any) -> Rule:
             raise _fail(name, "by", f"must be one of {', '.join(_BY)} on a wall rule")
         test = raw.get("test")
         if not isinstance(test, str) or not _TEST.fullmatch(test):
-            raise _fail(name, "test", "must be tests/<path>.py::<name> or workspace:<path>")
+            raise _fail(name, "test", "must be tests/<path>.py::<name>")
         on = raw.get("on")
         if not isinstance(on, list) or not on or any(o not in _ON for o in on):
             raise _fail(name, "on", f"must be a non-empty list from {', '.join(_ON)}")

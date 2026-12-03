@@ -1,9 +1,8 @@
 """RED: ``render_prompt`` turns a card into the role's prompt text.
 
-Contract: ``cards-1-20261202/contract-cards.md`` step 3. Six headings in a
-fixed order, one line per rule tagged ``(wall: <by>)`` or ``(words)``, then
-the card's role text. Amendment 17:1x item 1: each limit line carries the
-limits' tag, and a null limit reads ``not set``.
+Six headings in a fixed order, one line per rule tagged ``(wall: <by>)`` or
+``(words)``, then the card's role text. Each limit line carries the limits'
+tag, and a null limit reads ``not set``.
 """
 
 from __future__ import annotations

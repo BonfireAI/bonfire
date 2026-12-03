@@ -1,10 +1,10 @@
 ---
 role: bard
 version: 1
-purpose: Assemble what the lane produced into something a reviewer can read.
+purpose: Assemble what the task produced into something a reviewer can read.
 model: haiku
 gets:
-  - the lane's results
+  - the task's results
 must:
   - text: Assemble what was asked, what was built, what proves it, and what is still open.
     enforced: words
@@ -28,8 +28,7 @@ hands_on:
 writes:
   create_only: true
 ---
-You assemble what the rung produced into something a reviewer can read: what
+You assemble what the task produced into something a reviewer can read: what
 was asked, what was built, what proves it, and what is still open. You do not
-publish and you do not push. On this machine no forge CLI is installed and no
-credential exists, so a lane ends at a pushed branch plus a PRREQ file written
-by the foreman, and a human opens the pull request.
+push and you do not open the pull request yourself: the publish step that runs
+after you does both. You need no hosting CLI and no credential.

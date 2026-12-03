@@ -2,7 +2,7 @@
 
 ROUND_THREE_EXAMPLES holds the example spellings given for the new clauses of
 GF.1, GF.4, GF.5 and GF.7, verbatim. ROUND_THREE_DENIED_COLUMN is constructed
-by the knight from the clause text, to pin parts that have no example.
+from the clause text, to pin parts that have no example.
 ROUND_THREE_ALLOWED is the added must stay allowed list, verbatim; the hook
 test imports it. Every rule id is a literal.
 """
@@ -26,10 +26,10 @@ HEREDOC_COMMIT = NL.join(
 
 ROUND_THREE_EXAMPLES: list[tuple[str, str]] = [
     # GF.1: git config defining an alias
-    # GF.1-alias folds into GF.1-config since 2026-12-02.
+    # An alias definition is GF.1-config.
     ("git config alias.m merge", "GF.1-config"),
     ("git config --global alias.m merge", "GF.1-config"),
-    # GF.4 until 2026-12-02; now a remote.* -c key is off the safe list, GF.1-config first.
+    # A remote.* -c key is off the safe list, so GF.1-config is judged first.
     ("git -c remote.origin.push=+HEAD:refs/heads/main push origin", "GF.1-config"),
     ("git -c remote.origin.mirror=true push origin", "GF.1-config"),
     # GF.7: gh api merge paths wherever the positional sits
@@ -41,7 +41,7 @@ ROUND_THREE_EXAMPLES: list[tuple[str, str]] = [
 
 ROUND_THREE_DENIED_COLUMN: list[tuple[str, str]] = [
     # GF.1: any case, and every config spelling that is not a read
-    # The nine GF.1-alias ids below fold into GF.1-config since 2026-12-02.
+    # The alias forms below are GF.1-config.
     ("git config Alias.m merge", "GF.1-config"),
     ("git config ALIAS.m merge", "GF.1-config"),
     ("git -C /x config --local alias.m merge", "GF.1-config"),
@@ -56,7 +56,7 @@ ROUND_THREE_DENIED_COLUMN: list[tuple[str, str]] = [
     ("git send-pack", "GF.4-push-force"),
     ("git send-pack origin main", "GF.4-push-force"),
     ("git -C /x send-pack --all origin", "GF.4-push-force"),
-    # GF.4 until 2026-12-02; now a remote.* -c key is off the safe list, GF.1-config first.
+    # A remote.* -c key is off the safe list, so GF.1-config is judged first.
     ("git -c remote.x.push=refs/heads/a push x", "GF.1-config"),
     ("git -c remote.x.mirror=true push", "GF.1-config"),
     # GF.5: push --prune
@@ -71,7 +71,7 @@ ROUND_THREE_DENIED_COLUMN: list[tuple[str, str]] = [
     ("gh alias set m 'pr merge'", "GF.7-gh-merge"),
     ("gh alias set m x", "GF.7-gh-merge"),
     ("gh alias import f.yml", "GF.7-gh-merge"),
-    # Moved from the allowed lists since 2026-12-02, the allow list:
+    # Refused by the allow list:
     ("git -c push.default=current push origin x", "GF.1-config"),  # Off the -c safe list.
     ("git config user.name x", "GF.1-config"),  # Every config write is refused.
     ("gh api graphql -f 'query=query { viewer { login } }'", "GF.8-not-allowed"),  # No -f.
@@ -84,12 +84,12 @@ ROUND_THREE_ALLOWED: list[str] = [
     'git commit -m "a && b"',
     HEREDOC_COMMIT,
     "git config --get alias.x",
-    # git -c push.default=current push removed since 2026-12-02: GF.1-config, agents never push.
+    # No git -c push.default=current push: GF.1-config, and agents never push.
     "gh api repos/a/b/pulls/5",
     "nice -n 5 git status",
 ]
 
-# Constructed by the knight from the GF.1 and GF.7 clause text: the reads and
+# Constructed from the GF.1 and GF.7 clause text: the reads and
 # the neighbours that the new clauses must not catch.
 ROUND_THREE_CLAUSE_ALLOWED: list[str] = [
     "git config --get-all alias.x",
@@ -97,12 +97,12 @@ ROUND_THREE_CLAUSE_ALLOWED: list[str] = [
     "git config --list",
     "git config -l",
     "git config --show-origin alias.x",
-    # git config user.name x removed since 2026-12-02: every config write is GF.1-config.
+    # No git config user.name x: every config write is GF.1-config.
     "export FOO=1",
     "declare -x FOO=1",
-    # gh api graphql -f removed since 2026-12-02: -f is refused on gh api.
+    # No gh api graphql -f: -f is refused on gh api.
     "gh api repos/a/b/pulls/5/merged",
-    # gh alias list removed since 2026-12-02: not in the gh allow list.
+    # No gh alias list: not in the gh allow list.
 ]
 
 
@@ -137,6 +137,6 @@ def test_the_heredoc_commit_holds_real_newlines():
 
 
 def test_round_three_allowed_population():
-    # Seven spellings since 2026-12-02, the push.default push refused; a shrunken
+    # Seven spellings, with no push form among them; a shrunken
     # list would make the hook test that imports it vacuous.
     assert len(ROUND_THREE_ALLOWED) == 7

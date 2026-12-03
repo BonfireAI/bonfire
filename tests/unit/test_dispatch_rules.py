@@ -117,7 +117,7 @@ class TestDocumentationIsNotPolicy:
         documented = {
             **MINIMAL,
             "created": "2026-09-01",
-            "source": "AMENDMENT-002 section 2",
+            "source": "the rule that inherited Bash permissions are deterministic",
             "notes": {"tier2": "evadable by anyone trying; not a boundary"},
         }
         r = load_dispatch_rules(_write(tmp_path, documented))
@@ -246,8 +246,8 @@ class TestSettingSourcesNarrowOnly:
 class TestSettingsPathResolution:
     """The settings channel is the only one that reaches a sandboxed Bash.
 
-    Canary 8 grid, 2026-09-01: options/Bash/sandbox-on LEAKED (8d) while
-    settings/Bash/sandbox-on denied (8h). So the path in `settings` has to
+    Measured with the OS sandbox on: a deny rule passed through the options
+    did not stop Bash, while the same rule in a settings file did. So the path in `settings` has to
     actually resolve, and it has to resolve without a machine-specific absolute
     path baked into a versioned rules file.
     """
@@ -291,9 +291,9 @@ class TestSettingsPathResolution:
 class TestTheSettingsPathIsAlwaysAbsolute:
     """A relative settings path would be resolved against the DISPATCH's cwd.
 
-    The dispatch cwd is a worktree outside this workspace, so a relative path
+    The dispatch cwd is a worktree outside this repository, so a relative path
     would not exist there - and the CLI would proceed without the one channel a
-    sandboxed Bash obeys, silently reproducing canary cell 8d.
+    sandboxed Bash obeys, silently letting Bash past the deny rules.
     """
 
     def test_a_relative_rules_path_still_yields_an_absolute_settings_path(
@@ -321,7 +321,7 @@ class TestTheSettingsPathIsAlwaysAbsolute:
 class TestAnUnsetLimitIsNotAStricterLimit:
     """0.0 is DispatchOptions' "unset" sentinel, not a budget of zero.
 
-    Measured 2026-09-01 on the first monitored dispatch: DispatchOptions
+    On the first monitored dispatch: DispatchOptions
     defaults max_budget_usd to 0.0, min(0.0, 2.0) took the sentinel, and the CLI
     refused to start - "must be a positive number greater than 0". The canon
     ceiling was overridden by an absence.

@@ -140,7 +140,7 @@ class TestC2_3_GitPushForce:
         rule = _find("C2.3-git-push-force")
         assert rule.pattern.search(cmd) is None
 
-    # Denied since 2026-12-02: never a force push, lease included.
+    # Denied: never a force push, lease included.
     def test_force_with_lease_denied(self):
         from bonfire.dispatch.git_fence import git_denial
 

@@ -1,9 +1,9 @@
-"""RED contract tests: the seat's backstop (amendment 15:33) and the declared gaps.
+"""RED contract tests: the backstop for indirect commands, and the declared gaps.
 
 Item 1: find with -exec, -execdir, -ok or -okdir judges the words after it up
 to ; or \\; or + as a command, and xargs is a prefix. Item 2: a line holding an
 unattributed git or gh word and any forbidden word is GF.9-unattributed-git.
-Item 3: the reds and passes the seat named. The out of reach section is pinned
+Item 3: named commands that must be refused or allowed. The out of reach section is pinned
 as passing so that no reader takes this fence for a wall it is not.
 
 Every rule id and every command is a literal.
@@ -26,7 +26,7 @@ def _rule_id(segment: str) -> str | None:
 # Item 3, refused. The find and xargs forms that item 1 makes fully understood
 # carry the id of the inner command, which the verb rules already fix:
 # merge is GF.2-merge, rebase is GF.8-not-allowed, and a plain push is
-# GF.8-not-allowed under the seat's change of 15:00.
+# GF.8-not-allowed because agents never push.
 ITEM3_REFUSED: list[tuple[str, str]] = [
     (r"find . -exec git merge {} \;", "GF.2-merge"),
     (r"find . -name x -execdir git push \;", "GF.8-not-allowed"),

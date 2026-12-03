@@ -1,8 +1,7 @@
 """RED: the card loader refuses every malformed card the contract lists.
 
-Contract: ``cards-1-20261202/contract-cards.md`` step 2, and the 17:1x
-amendment items 1, 2 and 5 (limits tagged, ``on`` on a wall, a wall's test
-form). Each case writes one
+The cases cover the card schema: limits tagged, ``on`` on a wall, and a wall's
+test written as a Bonfire test id. Each case writes one
 card into ``tmp_path`` and loads it with ``load_card(role, folder=tmp_path)``;
 the ``CardError`` message must name the file and the offending key.
 """
@@ -244,7 +243,7 @@ def test_words_carrying_test_is_refused(tmp_path: Path) -> None:
         ("tries", True),
         ("turns", 0),
         ("turns", -3),
-        # ("turns", None) left this list: amendment item 1 makes a null turns legal.
+        # ("turns", None) is not here: a null turns is legal, meaning unbounded.
         ("minutes", 0),
         ("minutes", "30"),
     ],
@@ -326,7 +325,9 @@ def test_wall_on_is_loaded(tmp_path: Path, value: list[str]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# A wall's test is one of two forms
+# A wall's test is a Bonfire test id: tests/<path>.py::<name>, nothing else.
+# A test held outside this repository cannot prove a wall, so a rule it would
+# back is words.
 # ---------------------------------------------------------------------------
 
 
@@ -339,15 +340,32 @@ def test_wall_on_is_loaded(tmp_path: Path, value: list[str]) -> None:
         "tests/unit/test_agent_cards.py::",
         "src/bonfire/agent/cards/__init__.py::load_card",
         "workspace:",
+        "workspace:projects/bin/test-layer-c-boundary.py",
+        "workspace:tests/unit/test_agent_cards.py::test_knight_has_no_bash",
         "projects/bin/test-layer-c-boundary.py",
         "a person checked it",
     ],
 )
-def test_wall_test_of_neither_form_is_refused(tmp_path: Path, value: str) -> None:
+def test_wall_test_not_a_bonfire_test_id_is_refused(tmp_path: Path, value: str) -> None:
     header = _good()
     header["never"][0]["test"] = value
     _write(tmp_path, header)
     _refused(tmp_path, "test")
+
+
+def test_wall_test_refusal_names_only_the_bonfire_form(tmp_path: Path) -> None:
+    header = _good()
+    header["never"][0]["test"] = "a person checked it"
+    _write(tmp_path, header)
+    with pytest.raises(CardError) as excinfo:
+        load_card("knight", folder=tmp_path)
+    message = str(excinfo.value)
+    assert "tests/<path>.py::<name>" in message, (
+        f"CardError does not name the form tests/<path>.py::<name>: {message!r}"
+    )
+    assert "workspace" not in message, (
+        f"CardError still offers a workspace: form, which is no longer accepted: {message!r}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -355,10 +373,9 @@ def test_wall_test_of_neither_form_is_refused(tmp_path: Path, value: str) -> Non
     [
         "tests/unit/test_agent_cards.py::test_knight_has_no_bash",
         "tests/integration/deeper/test_x.py::test_y",
-        "workspace:projects/bin/test-layer-c-boundary.py",
     ],
 )
-def test_wall_test_of_either_form_is_loaded(tmp_path: Path, value: str) -> None:
+def test_wall_test_of_the_bonfire_form_is_loaded(tmp_path: Path, value: str) -> None:
     header = _good()
     header["never"][0]["test"] = value
     _write(tmp_path, header)

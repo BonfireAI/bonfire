@@ -5,9 +5,10 @@
 
 Why this module exists
 ----------------------
-Before 2026-09-01, ``ClaudeAgentOptions.system_prompt`` was never set anywhere in
-this package. The prompt compiler was constructed, assigned to ``self._compiler``
-and never read; the bundled personas held display names and nothing else. So role
+Before these axioms existed, ``ClaudeAgentOptions.system_prompt`` was never set
+anywhere in this package. The prompt compiler was constructed, assigned to
+``self._compiler`` and never read; the bundled personas held display names and
+nothing else. So role
 differentiation was the tool allow-list alone: ``knight`` and ``warrior`` differed
 by one tool name. The pipe existed and nothing was pushed through it.
 
@@ -35,7 +36,7 @@ asked not to route around a refusal may still try; the boundary is what stops it
 
 A measurement this block ends
 -----------------------------
-On 2026-09-01, with no prompt at all, a ``knight`` marked its own unverified
+With no prompt at all, a ``knight`` marked its own unverified
 claims and a ``warrior`` named an available workaround to a refusal and declined
 it. Once these axioms ship, those behaviours are instructed and can never be
 measured on this cadre again. The pre-axiom observations are sealed in
@@ -60,7 +61,7 @@ __all__ = [
 
 #: The stages a truncated factory pipeline can dispatch. ``steward`` is absent
 #: from the DAG by composition rather than forbidden by a sentence, and the three
-#: publishing stages shell out to a forge CLI that is not installed.
+#: publishing stages shell out to a hosting CLI that may not be installed.
 DISPATCHABLE_ROLES: tuple[str, ...] = (
     "scout",
     "knight",
@@ -126,9 +127,9 @@ AXIOMS_SHA256 = hashlib.sha256(AXIOMS.encode()).hexdigest()
 def _load_role_block(generic_role: str, project_root: str | None) -> str | None:
     """Return the identity block for *generic_role*, or None when absent.
 
-    Absent is a real answer and not an error. Measured 2026-09-01: of the five
+    Absent is a real answer and not an error. Of the five
     dispatchable roles, ``verifier`` and ``synthesizer`` have no packaged
-    template. Raising would block a rung; returning None lets the caller compose
+    template. Raising would block a run; returning None lets the caller compose
     axioms alone and report the gap so a gate can count it.
     """
     try:

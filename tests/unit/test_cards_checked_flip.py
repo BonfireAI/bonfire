@@ -132,8 +132,9 @@ def test_the_whole_unit_suite_has_no_failure_with_every_card_checked() -> None:
     """With every card checked, ``tests/unit`` has zero failures, no new error, and some passes.
 
     The publish path contract fixture runs ``git push`` into a temporary
-    repository, which this machine refuses, so nine of its tests error at setup
-    with or without the switch. Those are ``INHERITED_ERRORS``; any other ERROR
+    repository, which a machine with a global pre-push hook refuses, so nine of
+    its tests error at setup with or without the switch. Those are
+    ``INHERITED_ERRORS``; any other ERROR
     node id under the switch is red. Where that push works the nine do not error,
     so the errors seen must be a subset of them, not equal to them. Errors make
     pytest exit 1, so exit 1 is accepted; any other nonzero exit (interrupted,

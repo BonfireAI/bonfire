@@ -290,7 +290,7 @@ def test_card_ceiling_event_is_in_the_union_and_the_registry() -> None:
             "asked": ["Edit", "Read"],
             "granted": ["Edit", "Read"],
             "dropped": [],
-            "pending": {"Edit": "waiting on the owner's ruling"},
+            "pending": {"Edit": "pending a decision"},
         }
     )
-    assert dict(held.pending) == {"Edit": "waiting on the owner's ruling"}
+    assert dict(held.pending) == {"Edit": "pending a decision"}

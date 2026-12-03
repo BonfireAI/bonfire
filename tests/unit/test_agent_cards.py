@@ -1,6 +1,6 @@
 """RED: the eight packaged agent cards, and the tool walls they cite.
 
-Contract: ``cards-1-20261202/contract-cards.md`` steps 1 and 2. The cards live
+The cards live
 in ``src/bonfire/agent/cards/<role>.md`` and load through
 ``bonfire.agent.cards``. The six ``test_*_has_no_*`` walls at the bottom are
 the tests the cards' ``enforced: wall`` rules name; they assert on
@@ -151,7 +151,7 @@ def test_every_bonfire_wall_test_exists(role: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Census facts: nothing checks the hand on, nothing sets a clock
+# Facts of today's runtime: nothing checks the hand on, nothing sets a clock
 # ---------------------------------------------------------------------------
 
 
@@ -182,37 +182,35 @@ def test_foreman_tries_and_turns_are_not_set() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Workspace walls cite files that exist, when the workspace is beside Bonfire
+# Every wall is proven inside Bonfire: its test is a tests/ test id
 # ---------------------------------------------------------------------------
 
-_WORKSPACE = _REPO_ROOT.parent
-_WORKSPACE_PREFIX = "workspace:"
 
-
-def _workspace_tests() -> list[tuple[str, str]]:
+def _walls() -> list[tuple[str, object]]:
     return [
-        (card.role, rule.test.removeprefix(_WORKSPACE_PREFIX))
+        (card.role, rule)
         for card in load_cards().values()
         for rule in _rules(card)
-        if rule.enforced == "wall" and rule.test.startswith(_WORKSPACE_PREFIX)
+        if rule.enforced == "wall"
     ]
 
 
-def test_at_least_one_wall_names_a_workspace_test() -> None:
+def test_at_least_one_card_carries_a_wall() -> None:
     """Guards the next test against passing over an empty population."""
     _require_cards()
-    assert _workspace_tests(), "no wall rule on any card names a workspace: test"
+    assert _walls(), "no card carries a wall rule"
 
 
-def test_every_workspace_wall_test_exists() -> None:
+def test_every_wall_test_is_a_bonfire_test() -> None:
     _require_cards()
-    marker = _WORKSPACE / "projects" / "bin"
-    if not marker.is_dir():
-        pytest.skip(f"no workspace beside Bonfire: {marker} is not a folder")
-    for role, rel in _workspace_tests():
-        assert rel, f"{role}: a workspace: test names no path"
-        path = _WORKSPACE / rel
-        assert path.is_file(), f"{role}: workspace:{rel} names missing file {path}"
+    outside = [
+        f"{role}: {rule.text!r} cites {rule.test!r}"
+        for role, rule in _walls()
+        if not rule.test.startswith("tests/")
+    ]
+    assert outside == [], (
+        f"walls cite a test outside Bonfire's tests/; such a rule is words: {outside}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +236,7 @@ def test_git_fence_is_words_not_wall(role: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Write paths: the optional ``writes`` key (contract-write-paths.md, "The card")
+# Write paths: the optional ``writes`` key
 # ---------------------------------------------------------------------------
 
 _TEST_GLOBS = (
@@ -397,7 +395,7 @@ def test_write_path_rule_stays_words_until_the_hook_is_wired(role: str, prefix: 
 
 
 # ---------------------------------------------------------------------------
-# Create only: scout, sage and bard create files, never change one (contract-create-only)
+# Create only: scout, sage and bard create files, never change one
 # ---------------------------------------------------------------------------
 
 _CREATE_ONLY = ("scout", "sage", "bard")
@@ -446,8 +444,8 @@ def test_only_scout_sage_and_bard_are_create_only(role: str) -> None:
 def test_the_sage_card_and_the_pending_ruling_agree() -> None:
     """The sage card is create only, and the engine still keeps the sage correction stage's
     Edit as a pending allowance. The card's wall is the Agent tool path, where the sage
-    holds no Edit; the engine question waits on the owner's ruling. Neither overrides the
-    other silently."""
+    holds no Edit; the engine question is pending a decision on whether a judge may edit.
+    Neither overrides the other silently."""
     _require_cards()
     from bonfire.dispatch.card_ceiling import PENDING_RULING
 
@@ -456,7 +454,11 @@ def test_the_sage_card_and_the_pending_ruling_agree() -> None:
     assert got is True, f"sage.md writes.create_only is {got!r}, want True"
     assert "Edit" not in sage.tools, f"sage.md tools {sage.tools} hold Edit"
     assert ("sage", "Edit") in PENDING_RULING, (
-        "PENDING_RULING lost ('sage', 'Edit'); that waits on the owner's ruling, not on this card"
+        "PENDING_RULING lost ('sage', 'Edit'); that waits on a decision, not on this card"
+    )
+    assert "pending a decision" in PENDING_RULING[("sage", "Edit")], (
+        f"PENDING_RULING[('sage', 'Edit')] does not say 'pending a decision': "
+        f"{PENDING_RULING[('sage', 'Edit')]!r}"
     )
 
 

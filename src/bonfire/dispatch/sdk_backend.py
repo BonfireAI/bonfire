@@ -267,7 +267,7 @@ def _system_prompt_for_role(role: str) -> tuple[str | None, dict[str, Any]]:
     Returns ``(None, provenance)`` for an empty or unknown role rather than
     raising, because every existing caller of this backend passes no role and
     must keep working unchanged. A stage that gets no system prompt is the
-    behaviour that shipped before 2026-09-01, and it is logged rather than
+    behaviour that shipped before the axioms, and it is logged rather than
     silent so the absence is visible in a run.
     """
     if not role or role not in DISPATCHABLE_ROLES:

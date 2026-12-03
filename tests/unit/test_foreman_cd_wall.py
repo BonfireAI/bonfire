@@ -1,30 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BonfireAI
 
-"""RED: the foreman's bare cd becomes a wall; dash and disk stay words.
+"""RED: the foreman's cd, dash and file tool rules are words; the disk rule stays words.
 
-Contract: ``cards-1-20261202/contract-cards.md``, "Amendment 6, 21:10" as corrected by
-"Amendment 6b". The bundled never rule on cd, dash and disk splits: the cd rule and the
-markdown dash rule are walls held by workspace hooks, each proven by a named workspace
-test; the dash through Edit or outside markdown is words; the disk rule is words.
+A wall on a card must name a test inside Bonfire that proves it. The bare cd rule, the
+markdown dash rule and the code tree file tool rule are kept, when they are kept at all,
+by hooks the host installs outside this repository, and no Bonfire test can prove them.
+So each is a words rule, and its text says plainly that nothing in Bonfire stops it. The
+disk rule was always words and stays a rule of its own.
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-import pytest
-import yaml
+from bonfire.agent.cards import Rule, load_card
 
-from bonfire.agent.cards import CardError, Rule, load_card
-
-_CD_TEST = (
-    "workspace:projects/bin/tests/test_telemetry_broken_writer.py"
-    "::test_the_planted_act_is_refused_with_the_writer_healthy[uncontained-cd]"
-)
 _OLD_TEXT = "Use a bare cd, put a dash in prose, or launch under 50 GB of free disk."
-_DASH_TEST = "workspace:projects/bin/tests/test_reflex_wrapper.py::test_a_dash_write_is_refused"
 
 
 def _never(*fragments: str, without: str | None = None) -> Rule:
@@ -40,21 +32,27 @@ def _never(*fragments: str, without: str | None = None) -> Rule:
     return found[0]
 
 
-def test_the_bare_cd_rule_is_a_hook_wall_with_the_workspace_test() -> None:
-    rule = _never("bare cd")
+def _assert_words_kept_by_words(rule: Rule, name: str) -> None:
     got = (rule.enforced, rule.by, rule.on, rule.test)
-    wanted = ("wall", "hook", ("agent_tool",), _CD_TEST)
-    msg = f"wanted the bare cd rule as (enforced, by, on, test) = {wanted}, got {got}"
+    wanted = ("words", None, None, None)
+    msg = f"wanted the {name} rule as (enforced, by, on, test) = {wanted}, got {got}"
     assert got == wanted, msg
+    assert "Bonfire" in rule.text, (
+        f"the {name} rule {rule.text!r} does not say plainly that nothing in Bonfire stops it"
+    )
 
 
-def test_the_markdown_dash_rule_is_a_hook_wall_with_the_reflex_test() -> None:
+def test_the_bare_cd_rule_is_words() -> None:
+    _assert_words_kept_by_words(_never("bare cd"), "bare cd")
+
+
+def test_the_markdown_dash_rule_is_words() -> None:
     # The Edit rule also says "not markdown", so it is excluded by name.
-    rule = _never("markdown", "dash", without="Edit")
-    got = (rule.enforced, rule.by, rule.on, rule.test)
-    wanted = ("wall", "hook", ("agent_tool",), _DASH_TEST)
-    msg = f"wanted the markdown dash rule as (enforced, by, on, test) = {wanted}, got {got}"
-    assert got == wanted, msg
+    _assert_words_kept_by_words(_never("markdown", "dash", without="Edit"), "markdown dash")
+
+
+def test_the_code_tree_file_tool_rule_is_words() -> None:
+    _assert_words_kept_by_words(_never("code tree", "file tools"), "code tree file tool")
 
 
 def test_the_edit_dash_rule_is_words() -> None:
@@ -72,38 +70,17 @@ def test_the_disk_rule_is_words() -> None:
 def test_no_foreman_rule_still_bundles_cd_with_dash() -> None:
     card = load_card("foreman")
     rules = (*card.must, *card.never)
+    assert rules, "foreman.md has no rules; the bundling check would pass over nothing"
     bundled = [r.text for r in rules if re.search(r"\bcd\b", r.text) and "dash" in r.text]
     old = [r.text for r in rules if _OLD_TEXT in r.text]
     msg = f"wanted no rule naming both cd and dash, nor the old text; got {bundled}, {old}"
     assert (bundled, old) == ([], []), msg
 
 
-def test_the_loader_accepts_the_long_workspace_test_id(tmp_path: Path) -> None:
-    header = {
-        "role": "foreman",
-        "version": 1,
-        "purpose": "Runs one lane.",
-        "model": "opus",
-        "gets": ["one boot prompt"],
-        "must": [{"text": "Take the census first.", "enforced": "words"}],
-        "never": [
-            {
-                "text": "Start a shell command with a bare cd.",
-                "enforced": "wall",
-                "by": "hook",
-                "on": ["agent_tool"],
-                "test": _CD_TEST,
-            },
-        ],
-        "tools": "session",
-        "limits": {"enforced": "words", "tries": None, "turns": None, "minutes": None},
-        "hands_on": {"sections": ["message", "handoff"], "checked": False},
-    }
-    text = "---\n" + yaml.safe_dump(header, sort_keys=False) + "---\n# Foreman\n\nRuns.\n"
-    (tmp_path / "foreman.md").write_text(text, encoding="utf-8")
-    try:
-        card = load_card("foreman", folder=tmp_path)
-    except CardError as exc:
-        pytest.fail(f"wanted the loader to accept the test id {_CD_TEST!r}; {exc}")
-    msg = f"wanted the loaded test id {_CD_TEST!r}, got {card.never[0].test!r}"
-    assert card.never[0].test == _CD_TEST, msg
+def test_no_foreman_rule_claims_a_hook_refuses_it() -> None:
+    card = load_card("foreman")
+    rules = (*card.must, *card.never)
+    assert rules, "foreman.md has no rules; the claim check would pass over nothing"
+    marks = ("hook refuse", "hook stops", "fence refuse")
+    claims = [r.text for r in rules if any(m in r.text.lower() for m in marks)]
+    assert claims == [], f"foreman rules claim a hook refuses them; Bonfire holds none: {claims}"

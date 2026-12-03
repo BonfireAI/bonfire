@@ -167,8 +167,8 @@ async def test_an_ordinary_commit_with_a_semicolon_is_not_denied():
 
 
 def test_allowed_population_is_the_whole_contract_list():
-    # 13 spellings since 2026-12-02 (21 less 4 pushes, merge-file, mergetool,
-    # -c user.name and gh pr create), 1 of them denied by the catalogue already;
+    # 13 spellings (no push, merge-file, mergetool, -c user.name or gh pr
+    # create among them), 1 of them denied by the catalogue already;
     # a shrunken list would make the allowed test vacuous.
     assert len(MUST_STAY_ALLOWED) == 13
     assert len(_ALLOWED_THROUGH_THE_HOOK) == 12

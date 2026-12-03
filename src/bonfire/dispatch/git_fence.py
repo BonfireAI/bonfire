@@ -5,7 +5,7 @@
 
 Tokenizes the segment the way a shell would, finds the git or gh verb, and allows only
 verbs and forms it names; a refusal says why where a specific rule applies. Standard
-library only: the workspace hook loads this file by path under a Python without pydantic,
+library only: other hooks may load this file by path under a Python without pydantic,
 so the C2 rules come from the sibling ``security_patterns.py``, also loaded by path.
 """
 

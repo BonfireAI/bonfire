@@ -3,22 +3,22 @@
 
 """RED: a report with no verdict says why, and two verdict words are asked about.
 
-Amendment 3 of the cards contract widens rule 1 of the verdict rule: a candidate is
+Rule 1 of the verdict rule is wide: a candidate is
 also a line whose leading bold span holds the word verdict, or a line whose text
 before its first colon holds the word and is at most four words. Rules 2 and 3 stand.
 
-``verdict_problem(report)`` is the twin of the workspace report gate's function of
-the same name: None when the verdict section counts, "ambiguous" when no candidate
+``verdict_problem(report)`` matches a function of the same name in a report gate a
+host may run outside Bonfire: None when the verdict section counts, "ambiguous" when no candidate
 counts and some candidate with its next non empty line names two or more different
 verdict words, otherwise "missing". ``missing_sections`` keeps its return type.
 
 On the engine, a checked wizard report that is ambiguous is sent back with the
 contract's sentence, and the event records the reason. ``HandsOnChecked`` has no
 reason field today; these tests read the reason from ``missing``, the closest field,
-as ``verdict ambiguous`` in place of ``verdict``, which is what the workspace gate's
+as ``verdict ambiguous`` in place of ``verdict``, which is what that outside gate's
 log line writes.
 
-Amendment 4, 20:56, supersedes Amendment 3's wording and its "alone" choice: the send
+The ambiguous sentence is never sent alone: the send
 back always keeps the engine's existing full report ask, and for an ambiguous verdict
 the new sentence follows it after one space; every hand-on event for the stage after
 an ambiguous first report carries "verdict ambiguous" in its missing list; lines are
@@ -74,7 +74,7 @@ _COUNTS = {
     ),
     "bold_span_one_word_on_the_line": "**Verdict.** The fix passes. I am still recording **FAIL**",
     "canonical_heading": "## Verdict: PASS",
-    # The cases below are the knight's, drawn from the rule's text, not its examples.
+    # The cases below are drawn from the rule's text, not its examples.
     "four_words_before_the_colon": "The overall verdict here: PASS",
     "bullet_then_bold_span": "- **Verdict.** BLOCKING",
     "number_then_short_label": "1. Overall verdict: FAIL",
@@ -82,7 +82,7 @@ _COUNTS = {
     "one_counting_candidate_beats_an_ambiguous_one": (
         "## Verdict: PASS, no BLOCKING finding\n\nThe fixes hold.\n\n**Verdict:** PASS"
     ),
-    # Amendment 4 item 3: a carriage return is removed before the split.
+    # A carriage return is removed before the split.
     "crlf_heading": "## Verdict: PASS\r\n",
     "crlf_word_on_the_next_line": "## Verdict\r\n\r\nFAIL\r\n",
 }
@@ -90,14 +90,14 @@ _COUNTS = {
 _AMBIGUOUS = {
     "pass_and_blocking_on_the_heading": "## Verdict: PASS, no BLOCKING finding",
     "blocking_on_one_fix_pass_on_two": "## Verdict: BLOCKING, on fix 3 only. Fixes 1 and 2 PASS.",
-    # The knight's: the second word sits on the first non empty line after the heading.
+    # In this case the second word sits on the first non empty line after the heading.
     "two_words_across_the_next_line": "## Verdict\n\nPASS or FAIL, I cannot say",
 }
 
 _MISSING = {
     "five_words_before_the_colon": "What this verdict rests on: I read the staged material",
     "no_candidate": "## Findings\n\nI read the diff and reached nothing I could stand behind.\n",
-    # The knight's: a non candidate line carrying a verdict word must not count.
+    # In this case a non candidate line carrying a verdict word must not count.
     "five_words_before_the_colon_with_a_word": (
         "What this verdict rests on: the staged material, and it would PASS"
     ),
@@ -107,9 +107,9 @@ _MISSING = {
     ),
     "heading_with_no_verdict_word": "## Wizard verdict on abc\n\n## Findings\n",
     "plural_is_not_the_whole_word": "**Verdicts are hard.** PASS",
-    # Amendment 4 item 3: lines split on "\n" only, so a form feed, a lone carriage
+    # Lines split on "\n" only, so a form feed, a lone carriage
     # return or a line separator on an earlier line must not shift the candidate's index
-    # onto a line holding a verdict word. The line separator case is the knight's.
+    # onto a line holding a verdict word. This case covers the line separator too.
     "form_feed_on_an_earlier_line": "x\x0cFAIL here\n## Verdict pending\n",
     "lone_carriage_return_on_an_earlier_line": "x\rFAIL here\n## Verdict pending\n",
     "line_separator_on_an_earlier_line": "x FAIL here\n## Verdict pending\n",
@@ -159,7 +159,7 @@ def test_missing_sections_still_lists_verdict_when_ambiguous(report: str) -> Non
 )
 def test_missing_sections_counts_the_newly_read_forms(report: str) -> None:
     got = missing_sections(report + _KNOWLEDGE, _SECTIONS)
-    assert got == [], f"Amendment 3's rule 1 must read {report!r} as the verdict; missing {got!r}"
+    assert got == [], f"the wide rule 1 must read {report!r} as the verdict; missing {got!r}"
 
 
 def test_missing_sections_lists_verdict_when_a_form_feed_shifts_the_lines() -> None:

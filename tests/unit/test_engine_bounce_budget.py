@@ -5,7 +5,8 @@
 
 Before each bounce dispatch, the bounce target's and the retried stage's, the engine
 compares the run's spend so far with ``WorkflowPlan.budget_usd`` and refuses the
-dispatch at or past it, so a bounce overruns the budget by at most one dispatch.
+dispatch at or past it, so a bounce overruns the budget by at most one stage execution,
+which is one dispatch when the stage makes one try, as here.
 
 Every plan here lists the gated stage before its bounce target with no dependency
 between them: the validator refuses a target that depends on the stage it serves

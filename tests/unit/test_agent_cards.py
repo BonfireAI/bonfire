@@ -383,7 +383,9 @@ def test_no_other_card_carries_a_write_rule(role: str) -> None:
 
 @pytest.mark.parametrize(
     ("role", "prefix"),
-    [("knight", "Edit the implementation"), ("warrior", "Edit a test file")],
+    [("knight", "Edit the implementation"), ("warrior", "Edit a test file")]
+    + [("scout", "Write anything beyond"), ("sage", "Change anything with Write")]
+    + [("bard", "Write files other than the report")],
 )
 def test_write_path_rule_stays_words_until_the_hook_is_wired(role: str, prefix: str) -> None:
     _require_cards()
@@ -391,6 +393,70 @@ def test_write_path_rule_stays_words_until_the_hook_is_wired(role: str, prefix: 
     assert len(found) == 1, f"{role}.md has {len(found)} never rules starting {prefix!r}"
     assert found[0].enforced == "words", (
         f"{role}: {found[0].text!r} is {found[0].enforced!r}, must stay 'words' in this change"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Create only: scout, sage and bard create files, never change one (contract-create-only)
+# ---------------------------------------------------------------------------
+
+_CREATE_ONLY = ("scout", "sage", "bard")
+_CO, _ONLY = "writes:\n  create_only: {}\n", 'writes:\n  only: ["**/tests/**"]\n'
+
+
+@pytest.mark.parametrize(
+    ("writes", "want"),
+    [(_CO.format("true"), True), (_CO.format("false"), False), ("", False), (_ONLY, False)],
+    ids=["true", "false", "no-writes", "writes-without-create-only"],
+)
+def test_writes_create_only_parses_and_defaults_false(
+    tmp_path: Path, writes: str, want: bool
+) -> None:
+    _require_cards()
+    try:
+        got = getattr(_card_with(tmp_path, writes).writes, "create_only", "absent")
+    except CardError as exc:
+        pytest.fail(f"{writes!r} does not load: {exc}")
+    assert got is want, f"{writes!r} gave writes.create_only {got!r}, want {want}"
+
+
+# ``0`` and ``1`` are ints, not bools. A bare ``yes`` is left out: PyYAML reads it as true.
+@pytest.mark.parametrize("value", ['"true"', "1", "0", "null", "[true]", "yes please"])
+def test_non_boolean_create_only_is_refused_naming_the_key(tmp_path: Path, value: str) -> None:
+    _require_cards()
+    try:
+        _card_with(tmp_path, _CO.format("true"))
+    except CardError as exc:  # the key must be known, so the refusal below is for the value
+        pytest.fail(f"writes.create_only: true does not load: {exc}")
+    with pytest.raises(CardError) as caught:
+        _card_with(tmp_path, _CO.format(value))
+    message = str(caught.value)
+    assert "scout.md" in message, f"CardError does not name the file: {message!r}"
+    assert "'create_only'" in message, f"CardError does not quote 'create_only': {message!r}"
+
+
+@pytest.mark.parametrize("role", _ALL_ROLES)
+def test_only_scout_sage_and_bard_are_create_only(role: str) -> None:
+    _require_cards()
+    want = role in _CREATE_ONLY
+    got = getattr(load_card(role).writes, "create_only", "absent")
+    assert got is want, f"{role}.md writes.create_only is {got!r}, want {want}"
+
+
+def test_the_sage_card_and_the_pending_ruling_agree() -> None:
+    """The sage card is create only, and the engine still keeps the sage correction stage's
+    Edit as a pending allowance. The card's wall is the Agent tool path, where the sage
+    holds no Edit; the engine question waits on the owner's ruling. Neither overrides the
+    other silently."""
+    _require_cards()
+    from bonfire.dispatch.card_ceiling import PENDING_RULING
+
+    sage = load_card("sage")
+    got = getattr(sage.writes, "create_only", "absent")
+    assert got is True, f"sage.md writes.create_only is {got!r}, want True"
+    assert "Edit" not in sage.tools, f"sage.md tools {sage.tools} hold Edit"
+    assert ("sage", "Edit") in PENDING_RULING, (
+        "PENDING_RULING lost ('sage', 'Edit'); that waits on the owner's ruling, not on this card"
     )
 
 

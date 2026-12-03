@@ -75,6 +75,7 @@ class HandsOn:
 class Writes:
     only: tuple[str, ...] = ()
     never: tuple[str, ...] = ()
+    create_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,7 +182,11 @@ def _parse(name: str, role: str, source: str) -> Card:
     hands = _mapping(name, "hands_on", header["hands_on"], ("sections", "checked"))
     if not isinstance(hands["checked"], bool):
         raise _fail(name, "checked", "must be true or false")
-    writes = _mapping(name, "writes", header.get("writes", {}), (), ("only", "never"))
+    writes = _mapping(
+        name, "writes", header.get("writes", {}), (), ("only", "never", "create_only")
+    )
+    if not isinstance(writes.get("create_only", False), bool):
+        raise _fail(name, "create_only", "must be true or false")
     text = found.group(2).strip()
     if not text:
         raise CardError(f"{name}: no role text after the header")
@@ -207,7 +212,8 @@ def _parse(name: str, role: str, source: str) -> Card:
         ),
         text=text,
         writes=Writes(
-            *(_strings(name, k, writes[k]) if k in writes else () for k in ("only", "never"))
+            *(_strings(name, k, writes[k]) if k in writes else () for k in ("only", "never")),
+            create_only=writes.get("create_only", False),
         ),
     )
 

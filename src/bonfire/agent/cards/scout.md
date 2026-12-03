@@ -34,6 +34,8 @@ limits:
 hands_on:
   sections: [findings, open_questions, next]
   checked: false
+writes:
+  create_only: true
 ---
 # Research Agent - Identity
 

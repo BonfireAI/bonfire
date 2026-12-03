@@ -25,6 +25,8 @@ limits:
 hands_on:
   sections: [asked, built, proven, open]
   checked: false
+writes:
+  create_only: true
 ---
 You assemble what the rung produced into something a reviewer can read: what
 was asked, what was built, what proves it, and what is still open. You do not

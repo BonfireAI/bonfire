@@ -383,6 +383,7 @@ def build_default_engine(
         PipelineWiringError: If *plan* names an unregistered handler or gate.
     """
     from bonfire.cost.consumer import CostLedgerConsumer
+    from bonfire.dispatch.card_ceiling import wrap_backend
     from bonfire.dispatch.sdk_backend import ClaudeSDKBackend
     from bonfire.dispatch.tool_policy import DefaultToolPolicy
     from bonfire.engine.factory import load_settings_or_default
@@ -408,7 +409,9 @@ def build_default_engine(
     # stage groups. The tracker watches every dispatch and emits the 80% warning
     # that the halt cannot give, in time for the operator to still act on it.
     CostTracker(budget_usd=plan.budget_usd, bus=bus).register(bus)
-    backend = ClaudeSDKBackend(bus=bus)
+    # One wrapped backend for the engine and every handler: the card ceiling is applied
+    # where every dispatch passes, so no handler can reach an uncapped backend.
+    backend = wrap_backend(ClaudeSDKBackend(bus=bus), bus=bus)
 
     handlers = build_default_handlers(
         project_root=root,

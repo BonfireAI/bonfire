@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 from bonfire._safe_write import safe_write_text
 from bonfire.agent.roles import AgentRole
+from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
 from bonfire.engine.model_resolver import resolve_dispatch_model
@@ -289,7 +290,7 @@ class WizardHandler:
         project_root: Path | None = None,
     ) -> None:
         self._github_client = github_client
-        self._backend = backend
+        self._backend = None if backend is None else wrap_backend(backend, bus=event_bus)
         self._config = config
         self._bus = event_bus
         self._settings = settings if settings is not None else factory.load_settings_or_default()

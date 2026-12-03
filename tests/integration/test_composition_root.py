@@ -83,7 +83,10 @@ def test_build_default_engine_supplies_every_argument_the_engine_accepts(
 def test_the_engine_is_the_real_one_with_the_real_backend(tmp_path: Path, git_repo: object) -> None:
     engine = build_default_engine(debug(), project_root=git_repo(tmp_path / "r"))
     assert isinstance(engine, PipelineEngine)
-    assert isinstance(engine._backend, sdk_backend.ClaudeSDKBackend)
+    from bonfire.dispatch.card_ceiling import CardCeilingBackend
+
+    assert isinstance(engine._backend, CardCeilingBackend), "the engine's backend is unwrapped"
+    assert isinstance(engine._backend.inner, sdk_backend.ClaudeSDKBackend)
 
 
 def test_tool_policy_grants_a_non_empty_toolset_to_a_build_role(

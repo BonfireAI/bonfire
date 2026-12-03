@@ -8,9 +8,11 @@ Every dispatch of a card role emits ``card.ceiling``. A card that fails to load 
 its own stage before dispatch; any other fault in the ceiling dispatches the policy's
 tools and says so on the event.
 
-Seam this file assumes (the test writer's choice, not the contract's): the engine
-reads a card through ``bonfire.agent.cards.load_card`` at dispatch time, so patching
-that name, or the same name in ``bonfire.engine.pipeline``, reaches it.
+Seam this file assumes (the test writer's choice, not the contract's): since piece 3
+the ceiling lives in ``bonfire.dispatch.card_ceiling``, and the engine is handed a
+backend wrapped by its ``wrap_backend``, as composition hands it. The card is read
+through ``bonfire.agent.cards.load_card`` at dispatch time, so patching that name, or
+the same name in ``bonfire.dispatch.card_ceiling``, reaches it.
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ def _plan(role: str) -> WorkflowPlan:
 
 
 async def _run(role: str, policy: Any) -> tuple[Any, _Backend, list[BonfireEvent]]:
+    from bonfire.dispatch.card_ceiling import wrap_backend
     from bonfire.engine.pipeline import PipelineEngine
 
     bus = EventBus()
@@ -72,7 +75,9 @@ async def _run(role: str, policy: Any) -> tuple[Any, _Backend, list[BonfireEvent
 
     bus.subscribe_all(_keep)
     backend = _Backend()
-    engine = PipelineEngine(backend=backend, bus=bus, config=PipelineConfig(), tool_policy=policy)
+    engine = PipelineEngine(
+        backend=wrap_backend(backend, bus=bus), bus=bus, config=PipelineConfig(), tool_policy=policy
+    )
     result = await engine.run(_plan(role))
     return result, backend, [e for e in seen if e.event_type == _CEILING]
 
@@ -84,7 +89,7 @@ def _one(events: list[BonfireEvent]) -> Any:
 
 def _patch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
     monkeypatch.setattr("bonfire.agent.cards.load_card", fake)
-    monkeypatch.setattr("bonfire.engine.pipeline.load_card", fake, raising=False)
+    monkeypatch.setattr("bonfire.dispatch.card_ceiling.load_card", fake, raising=False)
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +107,7 @@ async def test_knight_granted_bash_is_dispatched_without_it() -> None:
     assert list(event.asked) == ["Bash", "Read"]
     assert list(event.granted) == ["Read"]
     assert list(event.dropped) == ["Bash"]
+    assert dict(event.pending) == {}
     assert event.fault == ""
 
 
@@ -260,3 +266,18 @@ def test_card_ceiling_event_is_in_the_union_and_the_registry() -> None:
         }
     )
     assert isinstance(parsed, cls)
+    assert dict(parsed.pending) == {}, "pending must default to empty"
+    held = events.event_adapter.validate_python(
+        {
+            "event_type": _CEILING,
+            "session_id": "s",
+            "sequence": 0,
+            "role": "sage",
+            "card_tools": ["Read", "Write", "Grep"],
+            "asked": ["Edit", "Read"],
+            "granted": ["Edit", "Read"],
+            "dropped": [],
+            "pending": {"Edit": "waiting on the owner's ruling"},
+        }
+    )
+    assert dict(held.pending) == {"Edit": "waiting on the owner's ruling"}

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from bonfire.agent.roles import AgentRole
+from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.handler_runner import run_handler_dispatch
 from bonfire.handlers.sage_dispatch_options import (
     SAGE_CORRECTION_ALLOWED_TOOLS,
@@ -242,7 +243,7 @@ class SageCorrectionBounceHandler:
         event_bus: Any = None,
         max_cycles: int = _MAX_CORRECTION_CYCLES,
     ) -> None:
-        self._backend = backend
+        self._backend = None if backend is None else wrap_backend(backend, bus=event_bus)
         self._classifier = classifier
         self._decision_log_loader = sage_decision_log_loader
         self._git_workflow = git_workflow

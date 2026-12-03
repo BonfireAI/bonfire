@@ -433,6 +433,7 @@ class CardCeilingApplied(BonfireEvent):
     granted: list[str]
     dropped: list[str]
     fault: str = ""
+    pending: dict[str, str] = Field(default_factory=dict)
 
 
 class HandsOnChecked(BonfireEvent):

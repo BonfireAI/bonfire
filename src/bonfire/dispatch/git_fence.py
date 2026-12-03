@@ -79,11 +79,13 @@ _PREFIXES: dict[str, frozenset[str]] = {
     for k, v in {
         "exec": "-a", "sudo": "-u -g -C", "xargs": "-I -n -P -L -d -a -E -s", "nice": "-n",
         "stdbuf": "-i -o -e", "ionice": "-c -n", "env": "-u -C -S --unset --chdir --split-string",
+        "timeout": "-s -k --signal --kill-after",
     }.items()
 }  # fmt: skip
 _SPECIFIC_VERBS = {"merge": "GF.2-merge", "pull": "GF.3-pull", "send-pack": "GF.4-push-force"}
 _ENV_DECLARERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
-_SHELLS = frozenset({"bash", "sh", "dash", "zsh"})
+_SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh", "mksh", "ash"})
+_SHELL_VALUE_OPTS = frozenset({"-o", "-O", "+o", "+O", "--rcfile", "--init-file"})
 _TEXT_PRODUCERS = frozenset({"echo", "printf"})
 _HERE_STRING = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:ba|z|da)?sh\b[^;&|\n]*<<<\s*(.*)", re.DOTALL)
 
@@ -93,6 +95,8 @@ _READ_VERBS = frozenset(
     "count-objects write-tree fsck version help format-patch archive".split()
 )
 _OPEN_WRITE_VERBS = frozenset("add mv rm apply revert cherry-pick init reset".split())
+# Verbs allowed whatever options follow; under xargs input may append options.
+_ANY_OPTION_VERBS = (_READ_VERBS | _OPEN_WRITE_VERBS) - {"reset", "ls-remote"}
 _CONFIG_READ = frozenset({"--get", "--get-all", "--get-regexp"})
 _CONFIG_LIST = frozenset({"--list", "-l", "--show-origin", "--show-scope", "--name-only"})
 _CONFIG_WRITE = frozenset(
@@ -128,6 +132,16 @@ def _is_config_env_name(name: str) -> bool:
     return name.startswith(("GIT_CONFIG", "GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_EXEC_PATH"))
 
 
+def _skip_options(tokens: list[str], i: int) -> int:
+    """Index of the last word a prefix at ``i`` takes; timeout also takes its duration."""
+    word = _base(tokens[i])
+    while i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
+        i += 1
+        if tokens[i] in _PREFIXES[word]:
+            i += 1
+    return i + (word == "timeout" and i + 1 < len(tokens))
+
+
 def _command_word(tokens: list[str]) -> tuple[int, list[str]]:
     """Index of the command word after prefixes, and the assignments skipped."""
     names: list[str] = []
@@ -136,11 +150,8 @@ def _command_word(tokens: list[str]) -> tuple[int, list[str]]:
         word = tokens[i]
         if _ASSIGNMENT.match(word):
             names.append(word.split("=", 1)[0])
-        elif word in _PREFIXES:
-            while i + 1 < len(tokens) and tokens[i + 1].startswith("-"):
-                i += 1
-                if tokens[i] in _PREFIXES[word]:
-                    i += 1
+        elif _base(word) in _PREFIXES:
+            i = _skip_options(tokens, i)
         else:
             break
         i += 1
@@ -245,6 +256,7 @@ def _c2_denial(verb: str, args: list[str]) -> _Denial | None:
     return None if rule is None else (rule.rule_id, rule.message)
 
 
+_AUTHOR_LONGS = {"--author": 4, "--reuse-message": 5, "--reedit-message": 5}  # and -C, -c
 _BRANCH_LONGS = {"--delete": 4, "--move": 4, "--copy": 4, "--force": 4, "--edit-description": 4}
 _FORM_RULES: dict[str, Callable[[list[str]], bool]] = {
     **dict.fromkeys(
@@ -298,12 +310,16 @@ def _git_denial(args: list[str]) -> _Denial | None:
         return _deny(_SPECIFIC_VERBS[verb])
     if verb == "push":
         return _push_denial(rest)
+    return _verb_denial(verb, rest)
+
+
+def _verb_denial(verb: str, rest: list[str]) -> _Denial | None:
     c2 = _c2_denial(verb, rest)
     if c2 is not None or verb == "restore":
         return c2
     if verb == "config":
         return _config_denial(rest)
-    if verb == "commit" and _refused_option(rest, {"--author": 4}, ""):
+    if verb == "commit" and _refused_option(rest, _AUTHOR_LONGS, "Cc", "mF"):
         return _deny("GF.1-config")
     form = _FORM_RULES.get(verb)
     return None if form is not None and form(rest) else _deny("GF.8-not-allowed")
@@ -364,16 +380,10 @@ def _gh_denial(args: list[str]) -> _Denial | None:
 
 
 def _names_a_verb(args: list[str], program: str) -> bool:
-    i = 0
-    if program.count("`") % 2:
-        i = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))
+    split = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))
+    i = split if program.count("`") % 2 else 0
     named = _FORM_RULES.keys() | _SPECIFIC_VERBS.keys() | {"push", "rebase", "config"}
-    return any(a in named for a in args[i:])
-
-
-def _verbless(program: str, args: list[str]) -> bool:
-    """Whether no verb can be read from ``args``, so a pipe would have to supply it."""
-    return (_git_global(args) if program == "git" else _gh_word(args, 0))[0] is None
+    return _git_global(args[i:])[0] in named
 
 
 def _base(word: str) -> str:
@@ -382,32 +392,36 @@ def _base(word: str) -> str:
 
 def _shell_c_text(args: list[str]) -> str | None:
     """The command string handed to a shell by ``-c``, in any flag cluster."""
-    for i, arg in enumerate(args):
+    i = 0
+    while i < len(args):
+        arg = args[i]
         if _cluster(arg, "c"):
-            return args[i + 1] if i + 1 < len(args) else None
-        if arg[:1] != "-":
+            rest = args[i + 1 + (args[i + 1 : i + 2] == ["--"]) :]
+            return rest[0] if rest else None
+        if arg[:1] not in ("-", "+"):
             return None
+        i += 1 + (arg in _SHELL_VALUE_OPTS)
     return None
 
 
-def _shell_text_denial(args: list[str]) -> _Denial | None:
-    text = _shell_c_text(args)
-    return None if text is None else git_denial(text)
+def _printed_text(tokens: list[str]) -> str | None:
+    """The text an echo or printf command prints, else None."""
+    p, _ = _command_word(tokens)
+    if p >= len(tokens) or _base(tokens[p]) not in _TEXT_PRODUCERS:
+        return None
+    args = tokens[p + 1 :]
+    first = next((j for j, a in enumerate(args) if a[:1] != "-"), len(args))
+    return " ".join(args[first:]).replace("\\n", " ")
 
 
-def _stdin_denial(prev: list[str], tokens: list[str]) -> _Denial | None:
-    """A bare shell reads what the command before it printed, so judge that text."""
+def _stdin_denial(before: list[list[str]], tokens: list[str]) -> _Denial | None:
+    """A bare shell reads what an earlier command printed, past any filter or group."""
     start, _ = _command_word(tokens)
     if start >= len(tokens) or _base(tokens[start]) not in _SHELLS:
         return None
     if any(not a.startswith("-") for a in tokens[start + 1 :]):
         return None
-    p, _ = _command_word(prev)
-    if p >= len(prev) or _base(prev[p]) not in _TEXT_PRODUCERS:
-        return None
-    args = prev[p + 1 :]
-    first = next((j for j, a in enumerate(args) if a[:1] != "-"), len(args))
-    return git_denial(" ".join(args[first:]).replace("\\n", " "))
+    return next(filter(None, (git_denial(_printed_text(p) or "") for p in before)), None)
 
 
 def _here_string_denial(segment: str) -> _Denial | None:
@@ -438,7 +452,7 @@ def _command_denial(tokens: list[str], seen: list[str]) -> _Denial | None:
         seen.append(program)
     if program == "find":
         return _find_denial(args, seen)
-    return _program_denial(program, args, "xargs" in tokens[:start])
+    return _program_denial(program, args, any(_base(t) == "xargs" for t in tokens[:start]))
 
 
 def _program_denial(program: str, args: list[str], under_xargs: bool) -> _Denial | None:
@@ -447,28 +461,34 @@ def _program_denial(program: str, args: list[str], under_xargs: bool) -> _Denial
     if program in _ENV_DECLARERS:
         names = [a.split("=", 1)[0] for a in args if not a.startswith("-")]
         return _deny("GF.1-config") if any(_is_config_env_name(n) for n in names) else None
+    text = " ".join(args) if program == "eval" else None
     if program in _SHELLS:
-        return _shell_text_denial(args)
+        text = _shell_c_text(args)
+    if text is not None:
+        return git_denial(text)
     judge = {"gh": _gh_denial, "git": _git_denial}.get(program)
     if judge is None:
         return None
-    # Under xargs a git with no verb takes its verb from input at run time.
-    return judge(args) or (
-        _deny("GF.0-dynamic-verb") if under_xargs and _verbless(program, args) else None
-    )
+    denial = judge(args)
+    if denial is not None or not under_xargs:
+        return denial
+    # Under xargs input may supply the verb or append options at run time.
+    word = (_git_global(args) if program == "git" else _gh_word(args, 0))[0]
+    unjudged = word not in _ANY_OPTION_VERBS if program == "git" else word is None
+    return _deny("GF.0-dynamic-verb") if unjudged else None
 
 
 def git_denial(segment: str) -> _Denial | None:
     """Return ``(rule_id, message)`` for a refused git or gh segment, else None."""
     seen: list[str] = []
     words: list[str] = []
-    prev: list[str] = []
+    before: list[list[str]] = []
     for tokens in _commands(segment):
         words += tokens
-        denial = _command_denial(tokens, seen) or _stdin_denial(prev, tokens)
+        denial = _command_denial(tokens, seen) or _stdin_denial(before, tokens)
         if denial is not None:
             return denial
-        prev = tokens
+        before.append(tokens)
     if (denial := _here_string_denial(segment)) is not None:
         return denial
     for name, forbidden in _FORBIDDEN_WORDS.items():

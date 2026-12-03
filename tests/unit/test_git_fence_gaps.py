@@ -6,6 +6,9 @@ Gap 3: a shell handed git as text, by -c, by a pipe or by a here string; the
 inner command is judged as if typed, so it carries the id it would get typed.
 Gap 4: ``git commit --author``, an identity change, joins GF.1-config.
 
+Round 2 (the wizard's findings F1, F2, F4 and F5) closes the same four gaps
+where the first round left a route open, and pins the over refusal it made.
+
 Rows marked guard pass today and must keep passing. Every rule id and every
 command is a literal.
 """
@@ -168,6 +171,135 @@ async def test_a_shell_given_git_as_text_is_denied_by_the_hook(segment: str, rul
     assert _is_deny(result), f"{segment!r} must be denied ({rule_id}); hook returned {result!r}"
 
 
+# Round 2, F1. Shell options before -c, a bare -- after it, ksh, eval and
+# timeout still handed git text to a shell; each is judged as if typed.
+SHELL_TEXT_REFUSED_R2: list[Any] = [
+    pytest.param('bash -o pipefail -c "git push origin main"', GF8, id="r2-shell-dash-o-value"),
+    pytest.param("bash -O extglob -c 'git push'", GF8, id="r2-shell-dash-O-value"),
+    pytest.param("bash --rcfile x -c 'git push'", GF8, id="r2-shell-rcfile-value"),
+    pytest.param("bash -c -- 'git push'", GF8, id="r2-shell-c-double-dash"),
+    pytest.param('ksh -c "git push"', GF8, id="r2-shell-ksh-c"),
+    pytest.param('eval "git push origin main"', GF8, id="r2-eval-text"),
+    pytest.param('timeout 60 bash -c "git push"', GF8, id="r2-timeout-bash-c"),
+    pytest.param("timeout 60 git push", GF8, id="r2-timeout-git"),
+]
+
+# The shell's stdin carries git text through a filter or a group; any id refuses.
+SHELL_STDIN_REFUSED_R2: list[Any] = [
+    pytest.param('echo "git push" | cat | bash', id="r2-stdin-through-cat"),
+    pytest.param('{ echo "git push"; } | bash', id="r2-stdin-from-group"),
+]
+
+SHELL_TEXT_ALLOWED_R2: list[Any] = [
+    pytest.param('bash -o pipefail -c "git status"', id="r2-shell-dash-o-status-guard"),
+    pytest.param("timeout 60 git status", id="r2-timeout-git-status-guard"),
+    pytest.param("bash script.sh", id="r2-shell-script-guard"),
+    pytest.param('eval "$(ssh-agent -s)"', id="r2-eval-substitution-no-git-guard"),
+    pytest.param("echo hello | cat | bash", id="r2-stdin-no-git-guard"),
+]
+
+
+@pytest.mark.parametrize(("segment", "rule_id"), SHELL_TEXT_REFUSED_R2)
+def test_r2_a_shell_given_git_as_text_past_its_options_is_refused(segment: str, rule_id: str):
+    got = _rule_id(segment)
+    assert got == rule_id, (
+        f"{segment!r}: git text reaches a shell past its options, through eval or under "
+        f"timeout, so it must be judged as if typed and refused as {rule_id}; got {got!r}"
+    )
+
+
+@pytest.mark.parametrize("segment", SHELL_STDIN_REFUSED_R2)
+def test_r2_a_shell_reading_git_text_on_stdin_is_refused(segment: str):
+    hit = git_denial(segment)
+    assert hit is not None, (
+        f"{segment!r}: the shell's stdin carries git text from upstream of the pipe, "
+        "so it must be refused under any rule id; got None"
+    )
+
+
+@pytest.mark.parametrize("segment", SHELL_TEXT_ALLOWED_R2)
+def test_r2_a_shell_given_no_refused_git_text_stays_allowed(segment: str):
+    hit = git_denial(segment)
+    assert hit is None, f"{segment!r} hands a shell no refused git text; got {hit!r}"
+
+
+@pytest.mark.parametrize(("segment", "rule_id"), SHELL_TEXT_REFUSED_R2)
+async def test_r2_a_shell_given_git_as_text_is_denied_by_the_hook(segment: str, rule_id: str):
+    result = await _run_hook(segment)
+    assert _is_deny(result), f"{segment!r} must be denied ({rule_id}); hook returned {result!r}"
+
+
+# Round 2, F2. Under xargs, input may append any option, so git there passes
+# only with a verb the fence allows under any options; the rest is GF.0.
+XARGS_OPTIONS_REFUSED_R2: list[Any] = [
+    pytest.param("echo --hard | xargs git reset HEAD~3", id="r2-xargs-reset-hard"),
+    pytest.param("echo -D topic | xargs git branch", id="r2-xargs-branch-delete"),
+    pytest.param("echo --no-verify | xargs git commit -m m", id="r2-xargs-commit-no-verify"),
+    pytest.param("echo --author=X | xargs git commit -m m", id="r2-xargs-commit-author"),
+    pytest.param("printf 'pu%sh' s | /usr/bin/xargs git", id="r2-xargs-by-path-verbless"),
+]
+
+XARGS_ALLOWED_R2: list[Any] = [
+    pytest.param("xargs git add < list", id="r2-xargs-git-add-guard"),
+    pytest.param("ls | xargs wc -l", id="r2-xargs-no-git-guard"),
+]
+
+
+@pytest.mark.parametrize("segment", XARGS_OPTIONS_REFUSED_R2)
+def test_r2_git_under_xargs_with_an_option_sensitive_verb_is_gf0(segment: str):
+    got = _rule_id(segment)
+    assert got == GF0, (
+        f"{segment!r}: xargs appends options the fence cannot read, and this verb is not "
+        f"one allowed under any options, so it must be {GF0}; got {got!r}"
+    )
+
+
+@pytest.mark.parametrize("segment", XARGS_ALLOWED_R2)
+def test_r2_xargs_with_an_any_option_verb_or_no_git_stays_allowed(segment: str):
+    hit = git_denial(segment)
+    assert hit is None, f"{segment!r} must stay allowed; got {hit!r}"
+
+
+# Round 2, F4. Reusing another commit's message copies its authorship too.
+IDENTITY_REUSE_REFUSED_R2: list[Any] = [
+    pytest.param("git commit -C HEAD~1", id="r2-identity-reuse-C"),
+    pytest.param("git commit -c HEAD~1", id="r2-identity-reedit-c"),
+    pytest.param("git commit --reuse-message=HEAD~1", id="r2-identity-reuse-message"),
+    pytest.param("git commit --reedit-message=HEAD~1", id="r2-identity-reedit-message"),
+]
+
+
+@pytest.mark.parametrize("segment", IDENTITY_REUSE_REFUSED_R2)
+def test_r2_a_commit_reusing_another_commits_identity_is_gf1(segment: str):
+    got = _rule_id(segment)
+    assert got == GF1, (
+        f"{segment!r} copies the author of another commit and must be {GF1}; got {got!r}"
+    )
+
+
+# Round 2, F5. A dynamic program is refused only when its first word past
+# git's global options and their values is a git verb.
+DYNAMIC_NOT_GIT_ALLOWED_R2: list[Any] = [
+    pytest.param("$V -m pip show requests", id="r2-dyn-python-pip-show"),
+    pytest.param("$V -m pytest -k status", id="r2-dyn-pytest-k-status"),
+    pytest.param("$PY manage.py init", id="r2-dyn-manage-init"),
+]
+
+
+@pytest.mark.parametrize("segment", DYNAMIC_NOT_GIT_ALLOWED_R2)
+def test_r2_a_dynamic_program_with_a_verb_word_later_stays_allowed(segment: str):
+    hit = git_denial(segment)
+    assert hit is None, (
+        f"{segment!r}: the first word past git's global options is not a git verb, "
+        f"so a verb shaped word later on must not refuse it; got {hit!r}"
+    )
+
+
+def test_r2_a_dynamic_program_with_a_verb_after_a_global_flag_stays_refused():
+    got = _rule_id("$G --no-pager push")
+    assert got == GF0, f"'$G --no-pager push' names push past a git global flag; got {got!r}"
+
+
 def test_gap_population():
     # A shrunken list would let a gap reopen unseen.
     assert len(XARGS_REFUSED) == 5
@@ -175,3 +307,10 @@ def test_gap_population():
     assert len(SHELL_TEXT_REFUSED) == 8
     assert len(SHELL_TEXT_ALLOWED) == 2
     assert len(IDENTITY_REFUSED) == 4
+    assert len(SHELL_TEXT_REFUSED_R2) == 8
+    assert len(SHELL_STDIN_REFUSED_R2) == 2
+    assert len(SHELL_TEXT_ALLOWED_R2) == 5
+    assert len(XARGS_OPTIONS_REFUSED_R2) == 5
+    assert len(XARGS_ALLOWED_R2) == 2
+    assert len(IDENTITY_REUSE_REFUSED_R2) == 4
+    assert len(DYNAMIC_NOT_GIT_ALLOWED_R2) == 3

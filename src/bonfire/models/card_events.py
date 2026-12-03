@@ -15,8 +15,8 @@ from bonfire.models.event_base import BonfireEvent
 class CardCeilingApplied(BonfireEvent):
     """Emitted on every dispatch of a card role: what the policy asked, what the card allowed.
 
-    ``dropped`` is ``asked`` minus ``granted``. ``fault`` is empty unless the ceiling
-    itself failed, in which case the policy's tools were dispatched unchanged.
+    ``dropped`` is ``asked`` minus ``granted``. ``fault`` is kept for compatibility
+    and is always empty now: the ceiling fails closed, so nothing sets it.
     """
 
     event_type: Literal["card.ceiling"] = "card.ceiling"

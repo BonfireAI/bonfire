@@ -341,7 +341,13 @@ async def test_card_with_no_sections_is_not_checked(monkeypatch: pytest.MonkeyPa
 
 
 async def test_check_that_raises_keeps_the_first_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[str] = []
+
+    # The run start ceiling check reads the real card; the hand on check's read faults.
     def _bug(role: str, folder: Any = None) -> Any:
+        reads.append(role)
+        if len(reads) == 1:
+            return _checked(_shipped_load_card(role, folder))
         raise RuntimeError("check bug")
 
     _patch_load_card(monkeypatch, _bug)
@@ -358,11 +364,18 @@ async def test_card_that_cannot_load_keeps_the_first_report(
 ) -> None:
     from bonfire.agent.cards import CardError
 
+    reads: list[str] = []
+
     def _broken(role: str, folder: Any = None) -> Any:
+        reads.append(role)
+        if len(reads) == 1:
+            return _checked(_shipped_load_card(role, folder))
         raise CardError("knight.md: no YAML header between '---' lines")
 
     _patch_load_card(monkeypatch, _broken)
-    # No tool policy, so the ceiling does not run and fail the stage before dispatch.
+    # The first read is the run start ceiling check, which must see a real card or it
+    # fails the run closed; the card breaks after it, at the hand on check. No tool
+    # policy, so the dispatch ceiling does not fail the stage before dispatch.
     result, backend, events = await _run("knight", [(_SHORT, 0.0)], use_policy=False)
     assert result.success is True, f"a broken card failed a finished stage: {result.error!r}"
     assert len(backend.calls) == 1

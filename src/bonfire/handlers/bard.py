@@ -40,6 +40,7 @@ from bonfire.models.envelope import (
     ErrorDetail,
     TaskStatus,
 )
+from bonfire.models.events import GitCommitCreated
 
 if TYPE_CHECKING:
     from bonfire.models.config import PipelineConfig
@@ -167,6 +168,7 @@ class BardHandler:
         github_client: Any,
         base_branch: str = "main",
         config: PipelineConfig | None = None,
+        event_bus: Any = None,
     ) -> None:
         # ``base_branch`` default is ``"main"`` (modern OSS convention; GitHub
         # default since 2020). Repos still on ``master`` should pass
@@ -182,6 +184,7 @@ class BardHandler:
         # handler body: it is held so future policy (retry caps, PR
         # templating) can read it without a constructor churn.
         self._config = config
+        self._event_bus = event_bus
 
     async def _create_branch(self, branch_name: str) -> str | None:
         """Create *branch_name*; ``None`` reports an "already exists" collision.
@@ -286,6 +289,16 @@ class BardHandler:
                         f"SHA {base_sha}. No changes were introduced -- "
                         "refusing to push or open PR."
                     ),
+                )
+
+            if self._event_bus is not None:
+                await self._event_bus.emit(
+                    GitCommitCreated(
+                        session_id=envelope.envelope_id,
+                        sequence=0,
+                        sha=commit_sha,
+                        message=envelope.task,
+                    )
                 )
 
             # 8. Push (keyword-only branch arg -- GitWorkflow.push signature).

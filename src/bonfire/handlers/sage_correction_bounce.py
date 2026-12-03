@@ -12,11 +12,14 @@ and before Bard publishes the PR. It owns three jobs:
    a tool-restricted correction agent (``allowed_tools = frozenset({
    "Read", "Edit"})``) as the knight (tester role) to over-specify the
    under-marked xfail decorators. The sage judges; it never edits.
-3. Cherry-pick the correction commit onto the warrior branch and re-verify
-   pytest. On re-verify pass: ``correction_verdict="corrected"``. On
-   re-verify still-failing: ``correction_verdict="escalated"`` + the
-   escalation flag, and the pipeline proceeds to Wizard with the bounce
-   visible.
+3. Compare the tree before and after the dispatch, hold the knight's
+   changed paths to the knight card's ``writes.only`` patterns, hand the
+   passing paths to Bard as ``file_modified`` artifacts (the stage commits
+   nothing), and re-verify pytest. On re-verify pass:
+   ``correction_verdict="corrected"``. On re-verify still-failing, or when
+   no change, a stray path or an unobservable tree stops the hand-on:
+   ``correction_verdict="escalated"`` + the escalation flag and a named
+   reason, and the pipeline proceeds to Wizard with the bounce visible.
 
 Every error path produces a :class:`bonfire.models.envelope.Envelope`
 return value -- the handler NEVER raises (StageHandler protocol contract,
@@ -32,13 +35,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fnmatch
+import hashlib
 import logging
-import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bonfire.agent.cards import load_card
 from bonfire.agent.roles import AgentRole
 from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.handler_runner import run_handler_dispatch
@@ -48,19 +54,20 @@ from bonfire.handlers.sage_dispatch_options import (
 )
 from bonfire.models.envelope import (
     META_CLASSIFIER_VERDICT,
-    META_CORRECTION_BRANCH,
     META_CORRECTION_CYCLES,
     META_CORRECTION_ESCALATED,
+    META_CORRECTION_ESCALATION_REASON,
     META_CORRECTION_SKIPPED_REASON,
+    META_CORRECTION_STRAY_PATHS,
     META_CORRECTION_VERDICT,
     META_REVIEW_VERDICT,
+    Artifact,
     ErrorDetail,
     TaskStatus,
 )
+from bonfire.models.events import CorrectionPathsChecked
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from bonfire.models.envelope import Envelope
     from bonfire.models.plan import StageSpec
 
@@ -112,19 +119,17 @@ _KNOWN_VERDICTS: frozenset[str] = frozenset(
 
 # Fail-safe error-type literals (never silently pass on unknowns).
 _ERROR_UNKNOWN_VERDICT: str = "UnknownClassifierVerdict"
-_ERROR_CHERRY_PICK_FAILED: str = "cherry_pick_failed"
 _ERROR_CORRECTION_EXHAUSTED: str = "sage_correction_exhausted"
 
 # Default re-verify pytest invocation. Tuple args -- never `shell=True`.
 _DEFAULT_PYTEST_ARGS: tuple[str, ...] = ("pytest",)
 
-# Free-text fallback for ``_extract_commit_sha`` when the backend result
-# does not expose a structured ``metadata["correction_commit_sha"]`` field.
-# Matches ``sha=<hex>``, ``sha: <hex>``, and ``sha <hex>`` for hex runs of
-# 4-40 chars (4 to allow short SHAs in tests, 40 = full git SHA-1).
-_COMMIT_SHA_FALLBACK_RE: re.Pattern[str] = re.compile(
-    r"sha[=\s:]+([a-fA-F0-9]{4,40})",
-)
+# Outcomes of the post-dispatch path check; also the escalation reasons
+# (``tree_unobservable`` has no event: there is no second snapshot to check).
+_PATHS_HANDED_ON: str = "handed_on"
+_PATHS_NO_CORRECTION: str = "no_correction_made"
+_PATHS_STRAY: str = "stray_paths"
+_REASON_TREE_UNOBSERVABLE: str = "tree_unobservable"
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +163,9 @@ class _CorrectionCycleOutcome:
     escalated: bool = False
     error_type: str = ""
     error_message: str = ""
-    correction_branch: str = ""
+    escalation_reason: str = ""
+    handed_on: tuple[str, ...] = ()
+    stray_paths: tuple[str, ...] = ()
     cost_usd: float = 0.0
 
 
@@ -210,6 +217,79 @@ def _warrior_reports_green(prior_results: dict[str, Any]) -> bool:
     has_pass = "passed" in warrior
     has_fail = "failed" in warrior or "error" in warrior
     return review == "approve" and has_pass and not has_fail
+
+
+# ---------------------------------------------------------------------------
+# Tree observation (the stage watches its own tree; it never trusts a report)
+# ---------------------------------------------------------------------------
+
+
+def _git_output(repo: Path, *args: str) -> bytes | None:
+    """Run ``git`` in ``repo`` with tuple args; ``None`` on any failure."""
+    try:
+        done = subprocess.run(  # noqa: S603 -- tuple args, no shell
+            ("git", *args), cwd=repo, capture_output=True, check=True, timeout=60
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout
+
+
+def _snapshot_tree(repo: Path) -> dict[str, str | None] | None:
+    """Map every path ``git status`` lists to a content hash (``None`` if absent).
+
+    Paths are posix and relative to the repository root. Returns ``None``
+    when ``repo`` is not a git repository or git fails: the tree cannot be
+    observed.
+    """
+    top = _git_output(repo, "rev-parse", "--show-toplevel")
+    status = _git_output(repo, "status", "--porcelain", "-z", "--untracked-files=all")
+    if top is None or status is None:
+        return None
+    root = Path(top.decode(errors="surrogateescape").strip())
+    snapshot: dict[str, str | None] = {}
+    entries = iter(status.decode(errors="surrogateescape").split("\0"))
+    for entry in entries:
+        if len(entry) < 4:
+            continue
+        rel = entry[3:]
+        if entry[0] in "RC" or entry[1] in "RC":
+            next(entries, None)  # a rename or copy is followed by its origin path
+        try:
+            snapshot[rel] = hashlib.sha256((root / rel).read_bytes()).hexdigest()
+        except OSError:
+            snapshot[rel] = None
+    return snapshot
+
+
+def _glob_match(pattern: tuple[str, ...], parts: tuple[str, ...]) -> bool:
+    """Match path segments against glob segments; ``**`` spans zero or more folders."""
+    if not pattern:
+        return not parts
+    head, rest = pattern[0], pattern[1:]
+    if head == "**":
+        if not rest:
+            return bool(parts)
+        return any(_glob_match(rest, parts[i:]) for i in range(len(parts) + 1))
+    return bool(parts) and fnmatch.fnmatchcase(parts[0], head) and _glob_match(rest, parts[1:])
+
+
+def _matches_any(path: str, patterns: tuple[str, ...]) -> bool:
+    """True iff the posix ``path`` matches one of the card's ``writes.only`` globs."""
+    parts = tuple(path.split("/"))
+    return any(_glob_match(tuple(p.split("/")), parts) for p in patterns)
+
+
+def _unobservable(cycles: int, cost_usd: float = 0.0) -> _CorrectionCycleOutcome:
+    """The escalation for a tree the stage could not snapshot."""
+    return _CorrectionCycleOutcome(
+        status=TaskStatus.COMPLETED,
+        correction_verdict="escalated",
+        cycles=cycles,
+        escalated=True,
+        escalation_reason=_REASON_TREE_UNOBSERVABLE,
+        cost_usd=cost_usd,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +574,7 @@ class SageCorrectionBounceHandler:
         prior_results: dict[str, Any],
         cycles_in: int,
     ) -> _CorrectionCycleOutcome:
-        """Drive one correction cycle: dispatch -> cherry-pick -> re-verify.
+        """Drive one correction cycle: snapshot -> dispatch -> path check -> re-verify.
 
         The knight makes the correction; the sage judges and never edits.
 
@@ -516,6 +596,16 @@ class SageCorrectionBounceHandler:
             )
 
         del prior_results  # not yet consumed in cycle body; reserved for future
+
+        # The stage cannot tell what the knight changed without watching the
+        # tree, so it dispatches nothing when it cannot observe it.
+        if self._repo_path is None:
+            return _unobservable(cycles_out)
+        repo = self._repo_path
+        before = await asyncio.to_thread(_snapshot_tree, repo)
+        if before is None:
+            return _unobservable(cycles_out)
+
         # Naming the repository root makes the backend judge that directory
         # against the operator's BONFIRE_TRUST_ROOTS, as the composition
         # root does for the dispatched stages; an empty ``cwd`` would be
@@ -525,7 +615,7 @@ class SageCorrectionBounceHandler:
             role=AgentRole.TESTER.value,
             permission_mode="dontAsk",
             correction_mode=True,
-            cwd=str(self._repo_path) if self._repo_path is not None else "",
+            cwd=str(repo),
             max_turns=getattr(self._config, "max_turns", 10),
             max_budget_usd=getattr(self._config, "max_budget_usd", 0.0),
         )
@@ -554,28 +644,44 @@ class SageCorrectionBounceHandler:
         # this, the handler swallowed every dollar Sage spent.
         backend_cost = self._extract_backend_cost(backend_result)
 
-        # Step 2: cherry-pick the correction commit.
-        commit_sha = self._extract_commit_sha(backend_result)
-        if commit_sha and self._git_workflow is not None:
-            try:
-                cherry_pick_result = self._git_workflow.cherry_pick(commit_sha)
-                if asyncio.iscoroutine(cherry_pick_result):
-                    await cherry_pick_result
-            except asyncio.CancelledError:
-                raise
-            except RuntimeError as exc:
-                # Cherry-pick failure -> abort + return FAILED. No re-verify.
-                self._safe_cherry_pick_abort()
-                return _CorrectionCycleOutcome(
-                    status=TaskStatus.FAILED,
-                    correction_verdict="escalated",
-                    cycles=cycles_out,
-                    escalated=True,
-                    error_type=_ERROR_CHERRY_PICK_FAILED,
-                    error_message=(f"cherry-pick of {commit_sha[:12]} failed: {exc}"),
-                    correction_branch=commit_sha,
-                    cost_usd=backend_cost,
+        # Step 2: find what the knight changed, from the tree itself, and hold
+        # it to the knight card's write patterns. The stage commits nothing:
+        # bard stages the paths handed on and makes the one commit.
+        after = await asyncio.to_thread(_snapshot_tree, repo)
+        if after is None:
+            return _unobservable(cycles_out, backend_cost)
+        changed = sorted(
+            path for path, digest in after.items() if path not in before or before[path] != digest
+        )
+        patterns = load_card("knight").writes.only
+        stray = [path for path in changed if not _matches_any(path, patterns)]
+        if not changed:
+            verdict_name, handed_on = _PATHS_NO_CORRECTION, []
+        elif stray:
+            verdict_name, handed_on = _PATHS_STRAY, []
+        else:
+            verdict_name, handed_on = _PATHS_HANDED_ON, changed
+        if self._event_bus is not None:
+            await self._event_bus.emit(
+                CorrectionPathsChecked(
+                    session_id=envelope.envelope_id,
+                    sequence=0,
+                    stage_name=stage.name,
+                    verdict=verdict_name,
+                    handed_on=handed_on,
+                    stray=stray,
                 )
+            )
+        if verdict_name != _PATHS_HANDED_ON:
+            return _CorrectionCycleOutcome(
+                status=TaskStatus.COMPLETED,
+                correction_verdict="escalated",
+                cycles=cycles_out,
+                escalated=True,
+                escalation_reason=verdict_name,
+                stray_paths=tuple(stray),
+                cost_usd=backend_cost,
+            )
 
         # Step 3: re-verify pytest. why: pull pytest args from prior
         # warrior result if structured; else fall back to the bare
@@ -587,7 +693,7 @@ class SageCorrectionBounceHandler:
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
-                correction_branch=commit_sha,
+                handed_on=tuple(handed_on),
                 cost_usd=backend_cost,
             )
 
@@ -603,7 +709,7 @@ class SageCorrectionBounceHandler:
                 escalated=True,
                 error_type=type(exc).__name__,
                 error_message=f"re-verify pytest failed: {exc}",
-                correction_branch=commit_sha,
+                handed_on=tuple(handed_on),
                 cost_usd=backend_cost,
             )
 
@@ -614,7 +720,7 @@ class SageCorrectionBounceHandler:
                 correction_verdict="corrected",
                 cycles=cycles_out,
                 escalated=False,
-                correction_branch=commit_sha,
+                handed_on=tuple(handed_on),
                 cost_usd=backend_cost,
             )
 
@@ -623,7 +729,7 @@ class SageCorrectionBounceHandler:
             correction_verdict="escalated",
             cycles=cycles_out,
             escalated=True,
-            correction_branch=commit_sha,
+            handed_on=tuple(handed_on),
             cost_usd=backend_cost,
         )
 
@@ -683,35 +789,6 @@ class SageCorrectionBounceHandler:
         return result
 
     @staticmethod
-    def _extract_commit_sha(backend_result: Any) -> str:
-        """Pull a commit SHA out of the backend result (mock-tolerant).
-
-        Two-tier extraction:
-          1. Structured first: ``metadata["correction_commit_sha"]`` --
-             this is the protocol-conformant backend's contract.
-          2. Free-text fallback: ``sha=<hex>`` regex against
-             ``backend_result.result`` -- catches backends that return a
-             plain string blob without metadata (tolerant to backends that
-             do not yet implement the structured envelope).
-
-        Returns ``""`` when no SHA is recoverable.
-        """
-        # Tier 1: structured metadata (protocol-conformant backend).
-        metadata = getattr(backend_result, "metadata", None)
-        if isinstance(metadata, dict):
-            sha = metadata.get("correction_commit_sha", "")
-            if isinstance(sha, str) and sha:
-                return sha
-        # Tier 2: free-text fallback. Match ``sha=<hex>`` (also tolerates
-        # ``sha: <hex>`` and ``sha <hex>``) against the result blob.
-        result_text = getattr(backend_result, "result", "") or ""
-        if isinstance(result_text, str) and result_text:
-            match = _COMMIT_SHA_FALLBACK_RE.search(result_text)
-            if match is not None:
-                return match.group(1)
-        return ""
-
-    @staticmethod
     def _extract_backend_cost(backend_result: Any) -> float:
         """Pull a ``cost_usd`` out of the backend result (mock-tolerant).
 
@@ -749,26 +826,6 @@ class SageCorrectionBounceHandler:
             return int(rc)
         except (ValueError, TypeError):
             return -1
-
-    def _safe_cherry_pick_abort(self) -> None:
-        """Best-effort ``git cherry-pick --abort`` on failure path.
-
-        Idempotency mitigation: a failed cherry-pick
-        leaves the working tree in MERGING state. Abort BEFORE returning
-        FAILED so the next pipeline run starts clean.
-        """
-        if self._git_workflow is None:
-            return
-        abort = getattr(self._git_workflow, "cherry_pick_abort", None)
-        if abort is None:
-            return
-        with contextlib.suppress(Exception):
-            result = abort()
-            if asyncio.iscoroutine(result):
-                # Schedule + forget; we are in the failure path so we
-                # cannot await without changing this fn's signature.
-                # The composition root wires a synchronous helper.
-                logger.debug("sage_correction_bounce.abort_returned_coroutine")
 
     # -- envelope builders -------------------------------------------------
 
@@ -862,8 +919,19 @@ class SageCorrectionBounceHandler:
         }
         if outcome.escalated:
             new_metadata[META_CORRECTION_ESCALATED] = True
-        if outcome.correction_branch:
-            new_metadata[META_CORRECTION_BRANCH] = outcome.correction_branch
+        if outcome.escalation_reason:
+            new_metadata[META_CORRECTION_ESCALATION_REASON] = outcome.escalation_reason
+        if outcome.stray_paths:
+            new_metadata[META_CORRECTION_STRAY_PATHS] = sorted(outcome.stray_paths)
+        listed = {a.name for a in envelope.artifacts}
+        artifacts = [
+            *envelope.artifacts,
+            *(
+                Artifact(name=path, content="", artifact_type="file_modified")
+                for path in outcome.handed_on
+                if path not in listed
+            ),
+        ]
 
         if outcome.status == TaskStatus.FAILED:
             return envelope.model_copy(
@@ -891,6 +959,7 @@ class SageCorrectionBounceHandler:
                 "status": TaskStatus.COMPLETED,
                 "result": result_text,
                 "cost_usd": outcome.cost_usd,
+                "artifacts": artifacts,
             },
         )
 

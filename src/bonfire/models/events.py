@@ -454,6 +454,25 @@ class HandsOnChecked(BonfireEvent):
 
 
 # ---------------------------------------------------------------------------
+# Correction events (1)
+# ---------------------------------------------------------------------------
+
+
+class CorrectionPathsChecked(BonfireEvent):
+    """Emitted once per correction cycle, after the tree is compared.
+
+    ``verdict`` is ``handed_on``, ``no_correction_made`` or ``stray_paths``.
+    ``handed_on`` and ``stray`` are sorted paths relative to the repository root.
+    """
+
+    event_type: Literal["correction.paths"] = "correction.paths"
+    stage_name: str
+    verdict: str
+    handed_on: list[str]
+    stray: list[str]
+
+
+# ---------------------------------------------------------------------------
 # Discriminated union — manual, explicit, every type listed
 # ---------------------------------------------------------------------------
 
@@ -488,7 +507,8 @@ BonfireEventUnion = Annotated[
     | AxiomLoaded
     | SecurityDenied
     | CardCeilingApplied
-    | HandsOnChecked,
+    | HandsOnChecked
+    | CorrectionPathsChecked,
     Field(discriminator="event_type"),
 ]
 
@@ -530,4 +550,5 @@ EVENT_REGISTRY: dict[str, type[BonfireEvent]] = {
     "security.denial": SecurityDenied,
     "card.ceiling": CardCeilingApplied,
     "card.hands_on": HandsOnChecked,
+    "correction.paths": CorrectionPathsChecked,
 }

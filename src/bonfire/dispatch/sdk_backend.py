@@ -332,18 +332,10 @@ class ClaudeSDKBackend:
                 )
             )
 
-    async def _do_execute(  # noqa: C901
-        self,
-        envelope: Envelope,
-        *,
-        options: DispatchOptions,
-        on_stream: Callable[[str], None] | None = None,
-    ) -> Envelope:
-        """Internal execution — may raise; caller catches."""
-        # Map thinking depth
+    def _agent_options(self, envelope: Envelope, options: DispatchOptions) -> Any:
+        """Build the SDK options; the canon rules are applied last, so nothing loosens them."""
         thinking_config, effort_level = _map_thinking(options.thinking_depth)
-
-        # Build SDK options — stderr callback captures CLI diagnostics on crash
+        # The stderr callback captures CLI diagnostics on crash.
         system_prompt, _prompt_provenance = _system_prompt_for_role(options.role)
         cwd = options.cwd or None
         option_kwargs: dict[str, Any] = {
@@ -367,8 +359,17 @@ class ClaudeSDKBackend:
             "env": {**_AGENT_ENV},
             "stderr": lambda line: logger.warning("[CLI stderr] %s", line),
         }
-        # The canon rules are applied LAST, so nothing above can loosen them.
-        agent_options = ClaudeAgentOptions(**_apply_rules_from_env(option_kwargs))
+        return ClaudeAgentOptions(**_apply_rules_from_env(option_kwargs))
+
+    async def _do_execute(  # noqa: C901
+        self,
+        envelope: Envelope,
+        *,
+        options: DispatchOptions,
+        on_stream: Callable[[str], None] | None = None,
+    ) -> Envelope:
+        """Internal execution — may raise; caller catches."""
+        agent_options = self._agent_options(envelope, options)
 
         # query() is an async generator — iterate, do NOT await.
         # _closing_stream() closes it on early return (e.g. rate limit), by capability.

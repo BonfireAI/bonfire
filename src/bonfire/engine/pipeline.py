@@ -380,7 +380,9 @@ class PipelineEngine:
     def _card_ceiling_breach(plan: WorkflowPlan) -> str | None:
         """The first stage asking more than its card allows, as a halt message, else ``None``.
 
-        A role with no card passes; a card that cannot load fails closed, as dispatch does.
+        A role with no card passes. Any fault reading a card halts the run, as the plan
+        loader does; dispatch refuses only on a ``CardError`` and dispatches anyway on
+        other faults.
         """
         for stage in plan.stages:
             role = _card_role(stage.role)

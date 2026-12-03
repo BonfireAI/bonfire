@@ -3,7 +3,7 @@
 
 """The engine holds every stage to its card before the first dispatch.
 
-Locks amendment 4 item 3: a plan built in code with ``max_iterations`` above
+It proves that a plan built in code with ``max_iterations`` above
 the card's ``tries`` or ``max_bounces`` above its ``bounces`` fails the run with
 no dispatch at all, and the halt names the card ceiling, the stage, the field,
 the number asked and the card's number. A role with no card passes.

@@ -3,12 +3,13 @@
 
 """The bounce cap is a dial: ``StageSpec.max_bounces`` and ``WorkflowPlan.max_bounces_total``.
 
-Locks commit 2 of the runner dials: a failed gate may send work back as many
-times as the stage's dial allows (default 1, today's D7), never more than the
+It proves that a failed gate may send work back as many
+times as the stage's dial allows (default 1, the single bounce the engine always
+allowed), never more than the
 run wide cap, and a halt at either cap says ``bounce cap reached`` and which cap.
 
-The new fields are set through ``model_validate``, which drops unknown keys
-today, so a missing dial fails at an assertion on the run rather than at import.
+The dials are set through ``model_validate``, the path a plan read from data
+takes; the models refuse an unknown key, so a misspelled dial cannot pass unseen.
 """
 
 from __future__ import annotations

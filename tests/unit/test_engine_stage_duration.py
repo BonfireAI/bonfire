@@ -3,9 +3,9 @@
 
 """A stage's duration is measured: ``StageCompleted.duration_seconds``.
 
-Locks commit 3 of the runner dials: the duration runs from the stage's
-``StageStarted`` to its ``StageCompleted`` across every iteration, instead of
-the ``0.0`` the engine emits today.
+It proves that the duration runs from the stage's
+``StageStarted`` to its ``StageCompleted`` across every iteration, so it covers
+every try the stage made.
 """
 
 from __future__ import annotations

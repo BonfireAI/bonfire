@@ -3,7 +3,7 @@
 
 """The one role to card rule lives with the cards: ``bonfire.agent.cards.card_role``.
 
-Locks amendment 4 item 1: dispatch and the plan loader read a stage's role
+It proves that dispatch and the plan loader read a stage's role
 through the same function, so the card a plan is checked against is the card
 dispatch applies.
 """

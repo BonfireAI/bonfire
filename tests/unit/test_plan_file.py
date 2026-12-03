@@ -3,7 +3,7 @@
 
 """A plan file is loaded strictly: ``bonfire.workflow.plan_file.load_plan``.
 
-Locks commit 1 of the runner dials: unknown keys are refused with their place,
+It proves that unknown keys are refused with their place in the file,
 the models' aliases are accepted, and a stage may not ask for more iterations
 than its role's card allows.
 """

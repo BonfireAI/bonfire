@@ -3,9 +3,9 @@
 
 """Strict loading of a workflow plan from a YAML file.
 
-The plan models drop unknown keys in silence, so a misspelled key would run a
-different plan than the one written. ``load_plan`` refuses such a file, names
-the place of every unknown key, and holds each stage to its role's card ceiling.
+The plan models refuse unknown keys. ``load_plan`` adds a message naming the place
+of each unknown key in the file, and holds each stage to its role's card ceilings on
+tries and send backs.
 """
 
 from __future__ import annotations

@@ -55,6 +55,7 @@ packages = ["src/bonfire"]
 include = [
     "src/bonfire/onboard/ui.html",
     "src/bonfire/py.typed",
+    "src/bonfire/agent/cards/*.md",
     "src/bonfire/integrations/builtins/*.ism.md",
     "src/bonfire/skill/*.md",
     "src/bonfire/prompt/templates/*.md",

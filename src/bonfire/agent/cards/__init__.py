@@ -1,0 +1,261 @@
+"""Agent cards: one file per agent, the prompt generated from it.
+
+A card is a YAML header between ``---`` lines, then the role text in Markdown. The
+loader refuses a card that claims more than it proves: a ``wall`` rule must name the
+mechanism and the test that shows the wall stops the act, and a ``words`` rule carries
+neither. Every ``CardError`` names the file and quotes the key.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+__all__ = [
+    "Card",
+    "CardError",
+    "HandsOn",
+    "Limits",
+    "Rule",
+    "Writes",
+    "load_card",
+    "load_cards",
+    "render_prompt",
+]
+
+ROLES = ("scout", "knight", "warrior", "prover", "sage", "wizard", "bard", "foreman")
+_MODELS = ("opus", "sonnet", "haiku")
+_BY = ("tools", "path_fence", "hook", "runner", "launcher", "sandbox")
+_TOP_KEYS = (
+    "role version purpose model gets must never tools limits hands_on".split()
+)  # every key is required
+_ON = ("agent_tool", "engine")
+_TEST = re.compile(r"tests/[^:\s]+\.py::\w+|workspace:\S+")
+_FILE = re.compile(r"\A---\n(.*?)^---\n(.*)\Z", re.DOTALL | re.MULTILINE)
+
+
+class CardError(ValueError):
+    """A card that cannot be loaded; the message names the file and the key."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    text: str
+    enforced: str
+    by: str | None = None
+    test: str | None = None
+    on: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Limits:
+    enforced: str
+    tries: int | None
+    turns: int | None
+    minutes: int | None = None
+
+
+@dataclass(frozen=True)
+class HandsOn:
+    sections: tuple[str, ...]
+    checked: bool
+
+
+@dataclass(frozen=True)
+class Writes:
+    only: tuple[str, ...] = ()
+    never: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Card:
+    role: str
+    version: int
+    purpose: str
+    model: str
+    gets: tuple[str, ...]
+    must: tuple[Rule, ...]
+    never: tuple[Rule, ...]
+    tools: tuple[str, ...] | str
+    limits: Limits
+    hands_on: HandsOn
+    text: str
+    writes: Writes = Writes()
+
+
+def _fail(name: str, key: str, problem: str) -> CardError:
+    return CardError(f"{name}: key {key!r} {problem}")
+
+
+def _mapping(name: str, key: str, value: Any, required: tuple[str, ...], optional=()) -> dict:
+    if not isinstance(value, dict):
+        raise _fail(name, key, "must be a mapping")
+    for missing in (k for k in required if k not in value):
+        raise _fail(name, missing, f"is missing from {key!r}")
+    for unknown in (k for k in value if k not in (*required, *optional)):
+        raise _fail(name, str(unknown), f"is not a key of {key!r}")
+    return value
+
+
+def _strings(name: str, key: str, value: Any, *, nonempty: bool = False) -> tuple[str, ...]:
+    ok = isinstance(value, list) and all(isinstance(v, str) and v for v in value)
+    if not ok or (nonempty and not value):
+        raise _fail(name, key, "must be a" + (" non-empty" if nonempty else "") + " list of text")
+    return tuple(value)
+
+
+def _whole(name: str, key: str, value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise _fail(name, key, "must be an integer of at least 1")
+    return value
+
+
+def _rule(name: str, key: str, value: Any) -> Rule:
+    if isinstance(value, dict) and True in value:  # YAML 1.1 reads a bare ``on`` as true
+        value = {("on" if k is True else k): v for k, v in value.items()}
+    raw = _mapping(name, key, value, ("text", "enforced"), ("by", "test", "on"))
+    if not isinstance(raw["text"], str) or not raw["text"]:
+        raise _fail(name, "text", "must be text")
+    if raw["enforced"] == "words":
+        for extra in ("by", "test", "on"):
+            if extra in raw:
+                raise _fail(name, extra, "must not be carried by a words rule")
+    elif raw["enforced"] == "wall":
+        if raw.get("by") not in _BY:
+            raise _fail(name, "by", f"must be one of {', '.join(_BY)} on a wall rule")
+        test = raw.get("test")
+        if not isinstance(test, str) or not _TEST.fullmatch(test):
+            raise _fail(name, "test", "must be tests/<path>.py::<name> or workspace:<path>")
+        on = raw.get("on")
+        if not isinstance(on, list) or not on or any(o not in _ON for o in on):
+            raise _fail(name, "on", f"must be a non-empty list from {', '.join(_ON)}")
+    else:
+        raise _fail(name, "enforced", "must be 'wall' or 'words'")
+    on = tuple(raw["on"]) if "on" in raw else None
+    return Rule(raw["text"], raw["enforced"], raw.get("by"), raw.get("test"), on)
+
+
+def _rules(name: str, key: str, value: Any) -> tuple[Rule, ...]:
+    if not isinstance(value, list):
+        raise _fail(name, key, "must be a list of rules")
+    return tuple(_rule(name, key, item) for item in value)
+
+
+def _parse(name: str, role: str, source: str) -> Card:
+    found = _FILE.match(source)
+    if found is None:
+        raise CardError(f"{name}: no YAML header between '---' lines")
+    try:
+        header = yaml.safe_load(found.group(1))
+    except yaml.YAMLError as exc:
+        raise CardError(f"{name}: header is not valid YAML: {exc}") from exc
+    if not isinstance(header, dict):
+        raise CardError(f"{name}: header is not a mapping of keys")
+    header = _mapping(name, "header", header, tuple(_TOP_KEYS), ("writes",))
+    if header["role"] != role:
+        raise _fail(name, "role", f"is {header['role']!r}, must equal the file name {role!r}")
+    if header["model"] not in _MODELS:
+        raise _fail(name, "model", f"must be one of {', '.join(_MODELS)}")
+    _whole(name, "version", header["version"])
+    if not isinstance(header["purpose"], str) or not header["purpose"]:
+        raise _fail(name, "purpose", "must be text")
+    tools = header["tools"]
+    if tools != "session":
+        tools = _strings(name, "tools", tools)
+    limits = _mapping(
+        name, "limits", header["limits"], ("enforced", "tries", "turns"), ("minutes",)
+    )
+    if limits["enforced"] not in ("wall", "words"):
+        raise _fail(name, "enforced", "of limits must be 'wall' or 'words'")
+    minutes = limits.get("minutes")
+    hands = _mapping(name, "hands_on", header["hands_on"], ("sections", "checked"))
+    if not isinstance(hands["checked"], bool):
+        raise _fail(name, "checked", "must be true or false")
+    writes = _mapping(name, "writes", header.get("writes", {}), (), ("only", "never"))
+    text = found.group(2).strip()
+    if not text:
+        raise CardError(f"{name}: no role text after the header")
+    return Card(
+        role=role,
+        version=header["version"],
+        purpose=header["purpose"],
+        model=header["model"],
+        gets=_strings(name, "gets", header["gets"]),
+        must=_rules(name, "must", header["must"]),
+        never=_rules(name, "never", header["never"]),
+        tools=tools,
+        limits=Limits(
+            limits["enforced"],
+            *(
+                None if limits[k] is None else _whole(name, k, limits[k])
+                for k in ("tries", "turns")
+            ),
+            None if minutes is None else _whole(name, "minutes", minutes),
+        ),
+        hands_on=HandsOn(
+            _strings(name, "sections", hands["sections"], nonempty=True), hands["checked"]
+        ),
+        text=text,
+        writes=Writes(
+            *(_strings(name, k, writes[k]) if k in writes else () for k in ("only", "never"))
+        ),
+    )
+
+
+def load_card(role: str, folder: Path | None = None) -> Card:
+    """Load ``<role>.md`` from the package, or from ``folder`` when given."""
+    name = f"{role}.md"
+    where = resources.files(__package__).joinpath(name) if folder is None else Path(folder) / name
+    try:
+        source = where.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CardError(f"{name}: cannot be read: {exc}") from exc
+    return _parse(name, role, source)
+
+
+def load_cards(folder: Path | None = None) -> dict[str, Card]:
+    return {role: load_card(role, folder) for role in ROLES}
+
+
+def _lines(rules: tuple[Rule, ...]) -> list[str]:
+    return [
+        f"- {r.text} ({'wall: ' + str(r.by) if r.enforced == 'wall' else 'words'})" for r in rules
+    ]
+
+
+_ENGINE = "Bonfire's engine enforces it; nothing on the Agent tool path yet"
+
+
+def _limit(key: str, value: int | None, enforced: str, why: str) -> str:
+    """One limit line, tagged; the reason is given only for a set limit that words hold."""
+    reason = f": {why}" if why and value is not None and enforced == "words" else ""
+    return f"- {key}: {'not set' if value is None else value} ({enforced}{reason})"
+
+
+def render_prompt(card: Card) -> str:
+    """The prompt text that follows the shared rules: six parts, then the role text."""
+    tools = "everything the session holds" if card.tools == "session" else ", ".join(card.tools)
+    limits = card.limits
+    hand = "no runner checks this form yet" if not card.hands_on.checked else "a runner checks it"
+    parts = [
+        ("What you get", [f"- {line}" for line in card.gets]),
+        ("What you must do", _lines(card.must)),
+        ("What you must never do", _lines(card.never)),
+        ("Your tools", [tools]),
+        (
+            "Your limits",
+            [
+                _limit("tries", limits.tries, limits.enforced, _ENGINE),
+                _limit("turns", limits.turns, limits.enforced, _ENGINE),
+                _limit("minutes", limits.minutes, limits.enforced, ""),
+            ],
+        ),
+        ("What you hand on", ["Sections: " + ", ".join(card.hands_on.sections) + f" ({hand})."]),
+    ]
+    blocks = [f"## {title}\n\n" + "\n".join(lines) for title, lines in parts]
+    return "\n\n".join([*blocks, card.text]) + "\n"

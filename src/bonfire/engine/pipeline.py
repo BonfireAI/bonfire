@@ -28,20 +28,18 @@ from graphlib import TopologicalSorter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from bonfire.agent.cards import load_card, missing_sections, verdict_problem
-from bonfire.dispatch.card_ceiling import _card_role, wrap_backend
+from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
 from bonfire.engine.checkpoint import write_progress
 from bonfire.engine.context import ContextBuilder
 from bonfire.engine.gates import UnknownGateError
+from bonfire.engine.hands_on import check_hands_on
 from bonfire.engine.model_resolver import resolve_dispatch_model
+from bonfire.engine.pipeline_result import PipelineResult
 from bonfire.models.envelope import Envelope, ErrorDetail, TaskStatus, accumulate_artifacts
 from bonfire.models.events import (
     BonfireEvent,
-    HandsOnChecked,
     PipelineCompleted,
     PipelineFailed,
     PipelineStarted,
@@ -61,33 +59,6 @@ if TYPE_CHECKING:
     from bonfire.events.bus import EventBus
     from bonfire.models.config import BonfireSettings, PipelineConfig
     from bonfire.protocols import AgentBackend, QualityGate, StageHandler
-
-
-# ---------------------------------------------------------------------------
-# PipelineResult -- frozen Pydantic model
-# ---------------------------------------------------------------------------
-
-
-_PASTED_REPORT_LIMIT = 20_000  # characters of the first report pasted into a send back
-_AMBIGUOUS_ASK = (
-    "Your verdict line, or the line after it, names more than one of PASS, FAIL and "
-    "BLOCKING. Give one overall verdict line, for example '## Verdict: PASS', and finish again."
-)
-
-
-class PipelineResult(BaseModel):
-    """Immutable result of a full pipeline run."""
-
-    model_config = ConfigDict(frozen=True)
-
-    success: bool
-    session_id: str
-    stages: dict[str, Envelope] = Field(default_factory=dict)
-    total_cost_usd: float = 0.0
-    duration_seconds: float = 0.0
-    error: str = ""
-    failed_stage: str = ""
-    gate_failure: GateResult | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +138,7 @@ class PipelineEngine:
             return await self._run_inner(plan, sid, stages_seen, start, initial_envelope)
         except Exception as exc:  # noqa: BLE001
             duration = time.monotonic() - start
-            error_msg = str(exc)
+            error_msg = f"{type(exc).__name__}: {exc}"
             # Best-effort total_cost reconstruction from whatever stages
             # the inner loop managed to populate before the exception
             # fired. ``sum(env.cost_usd for env in stages_seen.values())``
@@ -505,109 +476,6 @@ class PipelineEngine:
 
         return None, total_cost
 
-    # -- Hands-on check --------------------------------------------------------
-
-    async def _check_hands_on(
-        self,
-        spec: StageSpec,
-        session_id: str,
-        envelope: Envelope,
-        options: DispatchOptions,
-        first: Envelope,
-    ) -> Envelope:
-        """Check a card role's report against its card's sections; send back at most once.
-
-        Only a card with ``hands_on.checked`` true is checked; otherwise one
-        ``unchecked`` event is logged and the first result stands.
-
-        Returns ``first`` when nothing is wrong or the check itself faults. On a short
-        report, dispatches once more outside ``max_iterations`` and returns that result
-        carrying both costs; the second result is accepted whatever it says.
-        """
-        card_role = _card_role(spec.role)
-        if card_role is None:
-            return first
-
-        async def _emit_check(verdict: str, missing: list[str], fault: str = "") -> None:
-            await self._emit(
-                HandsOnChecked(
-                    session_id=session_id,
-                    sequence=0,
-                    stage_name=spec.name,
-                    role=card_role,
-                    verdict=verdict,
-                    missing=missing,
-                    fault=fault,
-                )
-            )
-
-        try:
-            hands_on = load_card(card_role).hands_on
-            sections = list(hands_on.sections)
-            if not sections:
-                return first
-            if not hands_on.checked:
-                await _emit_check("unchecked", [])
-                return first
-            missing = missing_sections(first.result, sections)
-        except Exception as exc:  # noqa: BLE001 - a broken check never fails a finished stage
-            await _emit_check("fault", [], f"{type(exc).__name__}: {exc}")
-            return first
-
-        if not missing:
-            await _emit_check("pass", [])
-            return first
-
-        ambiguous = "verdict" in missing and verdict_problem(first.result) == "ambiguous"
-
-        def _reason(names: list[str]) -> list[str]:
-            if not ambiguous:
-                return names
-            if "verdict" not in names:
-                return ["verdict ambiguous", *names]
-            return ["verdict ambiguous" if n == "verdict" else n for n in names]
-
-        await _emit_check("block", _reason(missing))
-        ask = (
-            f"Your report is missing: {', '.join(missing)}. "
-            "Send the full report again with each as a heading."
-        )
-        if ambiguous:
-            ask = f"{ask} {_AMBIGUOUS_ASK}"
-        report = first.result
-        if len(report) > _PASTED_REPORT_LIMIT:
-            report = (
-                f"[the report was cut to its last {_PASTED_REPORT_LIMIT} characters]\n"
-                f"{report[-_PASTED_REPORT_LIMIT:]}"
-            )
-        again = envelope.model_copy(update={"task": f"{envelope.task}\n\n{report}\n\n{ask}"})
-        dispatched = await execute_with_retry(
-            self._backend,
-            again,
-            options,
-            max_retries=0,
-            timeout_seconds=None,
-            event_bus=self._bus,
-        )
-        # A backend's artifacts replace the envelope's, so the first dispatch's work
-        # is carried forward, the first's entry winning on a shared name.
-        second = dispatched.envelope.model_copy(
-            update={
-                "cost_usd": first.cost_usd + dispatched.envelope.cost_usd,
-                "artifacts": accumulate_artifacts([first, dispatched.envelope]),
-            }
-        )
-        if second.status == TaskStatus.FAILED:
-            await _emit_check("failed", _reason(missing))
-            return second
-        try:
-            still = missing_sections(second.result, sections)
-        except Exception as exc:  # noqa: BLE001
-            await _emit_check("fault", [], f"{type(exc).__name__}: {exc}")
-            return second
-        await _emit_check("released" if still else "pass", _reason(still))
-        return second
-
     # -- Stage execution with iteration --------------------------------------
 
     async def _execute_stage(
@@ -749,10 +617,16 @@ class PipelineEngine:
                     event_bus=self._bus,
                 )
                 result_env = dispatch_result.envelope
-                if result_env.status != TaskStatus.FAILED:
-                    result_env = await self._check_hands_on(
-                        spec, session_id, envelope, options, result_env
-                    )
+                result_env = await check_hands_on(
+                    self._emit,
+                    self._backend,
+                    self._bus,
+                    spec,
+                    session_id,
+                    envelope,
+                    options,
+                    result_env,
+                )
 
             last_envelope = result_env
             cumulative_iteration_cost += result_env.cost_usd

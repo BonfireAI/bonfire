@@ -38,6 +38,7 @@ try:
         QualityBypassed,
         QualityFailed,
         QualityPassed,
+        SecurityDenied,
         SessionEnded,
         SessionStarted,
         StageCompleted,
@@ -49,6 +50,7 @@ try:
         XPRespawn,
         event_adapter,
     )
+    from tests.unit.test_card_events import CARD_EVENT_KWARGS
 except ImportError as _exc:  # pragma: no cover
     _IMPORT_ERROR: Exception | None = _exc
     EVENT_REGISTRY = None  # type: ignore[assignment]
@@ -58,10 +60,10 @@ except ImportError as _exc:  # pragma: no cover
     GitBranchCreated = GitCommitCreated = GitPRCreated = GitPRMerged = None  # type: ignore[assignment,misc]
     PipelineCompleted = PipelineFailed = PipelinePaused = PipelineStarted = None  # type: ignore[assignment,misc]
     QualityBypassed = QualityFailed = QualityPassed = None  # type: ignore[assignment,misc]
-    SessionEnded = SessionStarted = None  # type: ignore[assignment,misc]
+    SecurityDenied = SessionEnded = SessionStarted = None  # type: ignore[assignment,misc]
     StageCompleted = StageFailed = StageSkipped = StageStarted = None  # type: ignore[assignment,misc]
     XPAwarded = XPPenalty = XPRespawn = None  # type: ignore[assignment,misc]
-    event_adapter = None  # type: ignore[assignment]
+    event_adapter = CARD_EVENT_KWARGS = None  # type: ignore[assignment]
 else:
     _IMPORT_ERROR = None
 
@@ -480,28 +482,10 @@ class TestAxiomEvents:
 
 
 class TestEventCount:
-    """32 concrete events: the security hooks added SecurityDenied, the cards CardCeilingApplied and
-    HandsOnChecked, the correction stage CorrectionPathsChecked."""
+    """32 concrete events, the correction stage's CorrectionPathsChecked the newest."""
 
     def test_registry_has_28_events(self):
-        assert len(EVENT_REGISTRY) == 32, (
-            f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}; expected 32 with 'correction.paths'"
-        )
-
-    def test_registry_maps_correction_paths_to_its_class(self):
-        cls = EVENT_REGISTRY.get("correction.paths")
-        assert cls is not None, "EVENT_REGISTRY has no 'correction.paths' entry"
-        assert cls.__name__ == "CorrectionPathsChecked"
-
-    def test_registry_maps_card_ceiling_to_its_class(self):
-        cls = EVENT_REGISTRY.get("card.ceiling")
-        assert cls is not None, "EVENT_REGISTRY has no 'card.ceiling' entry"
-        assert cls.__name__ == "CardCeilingApplied"
-
-    def test_registry_maps_card_hands_on_to_its_class(self):
-        cls = EVENT_REGISTRY.get("card.hands_on")
-        assert cls is not None, "EVENT_REGISTRY has no 'card.hands_on' entry"
-        assert cls.__name__ == "HandsOnChecked"
+        assert len(EVENT_REGISTRY) == 32, f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}"
 
     def test_registry_keys_match_event_types(self):
         for key, cls in EVENT_REGISTRY.items():
@@ -683,54 +667,8 @@ def _minimal_kwargs(cls: type[BonfireEvent]) -> dict:
         XPAwarded: {"amount": 1, "reason": "r"},
         XPPenalty: {"amount": 1, "reason": "r"},
         XPRespawn: {"checkpoint": "c", "reason": "r"},
+        SecurityDenied: {"tool_name": "Bash", "reason": "r", "pattern_id": "C1.1-rm-rf-non-temp"},
+        **CARD_EVENT_KWARGS,
     }
-    # SecurityDenied — import lazily here so the registry can include it
-    # without every _minimal_kwargs caller needing the import at module load.
-    try:
-        from bonfire.models.events import SecurityDenied as _SD  # type: ignore[import]
-
-        per_class[_SD] = {
-            "tool_name": "Bash",
-            "reason": "r",
-            "pattern_id": "C1.1-rm-rf-non-temp",
-        }
-    except ImportError:
-        pass
-    try:
-        from bonfire.models.events import CardCeilingApplied as _CC  # type: ignore[import]
-
-        per_class[_CC] = {
-            "role": "knight",
-            "card_tools": ["Read"],
-            "asked": ["Bash", "Read"],
-            "granted": ["Read"],
-            "dropped": ["Bash"],
-            "fault": "",
-        }
-    except ImportError:
-        pass
-    try:
-        from bonfire.models.events import HandsOnChecked as _HO  # type: ignore[import]
-
-        per_class[_HO] = {
-            "stage_name": "s",
-            "role": "knight",
-            "verdict": "pass",
-            "missing": [],
-            "fault": "",
-        }
-    except ImportError:
-        pass
-    try:
-        from bonfire.models.events import CorrectionPathsChecked as _CP  # type: ignore[import]
-
-        per_class[_CP] = {
-            "stage_name": "s",
-            "verdict": "handed_on",
-            "handed_on": ["tests/test_x.py"],
-            "stray": [],
-        }
-    except ImportError:
-        pass
     base.update(per_class.get(cls, {}))
     return base

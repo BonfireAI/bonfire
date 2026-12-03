@@ -15,7 +15,7 @@ never:
     enforced: wall
     by: tools
     "on": [agent_tool, engine]
-    test: tests/unit/test_agent_cards.py::test_wizard_has_no_write_edit_or_bash
+    test: tests/unit/test_agent_card_tool_walls.py::test_wizard_has_no_write_edit_or_bash
   - text: >-
       Read outside the folders you were given. When Bonfire dispatches you, its hook keeps
       Read, Grep and Glob inside the working folder; elsewhere, and for any narrower fence,

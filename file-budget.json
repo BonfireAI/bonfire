@@ -18,7 +18,7 @@
     "tests/unit/test_engine_checkpoint.py": 800,
     "tests/unit/test_engine_gates.py": 621,
     "tests/unit/test_engine_pipeline.py": 1895,
-    "tests/unit/test_engine_pipeline_tool_policy.py": 665,
+    "tests/unit/test_engine_pipeline_tool_policy.py": 664,
     "tests/unit/test_envelope.py": 591,
     "tests/unit/test_event_bus.py": 1081,
     "tests/unit/test_event_consumers.py": 967,
@@ -145,12 +145,12 @@
     }
   },
   "packages": {
-    "src/bonfire/dispatch": 4156,
-    "src/bonfire/engine": 2100,
-    "src/bonfire/handlers": 3280,
+    "src/bonfire/dispatch": 4339,
+    "src/bonfire/engine": 2175,
+    "src/bonfire/handlers": 3293,
     "src/bonfire/onboard": 4460,
     "tests/integration": 1794,
-    "tests/unit": 82004
+    "tests/unit": 82998
   },
   "package_raises": [
     {
@@ -316,9 +316,9 @@
     {
       "package": "src/bonfire/dispatch",
       "from": 2930,
-      "to": 4156,
-      "lines": 1226,
-      "reason": "This pull request adds the agent cards' enforcement at the dispatch layer: the git fence, read containment, the card ceiling backend, dispatch rules and axioms. Each new module is at most 500 lines and every frozen file in the package is at or under its number, so the package total is the irreducible remainder.",
+      "to": 4339,
+      "lines": 1409,
+      "reason": "This pull request adds the agent cards' enforcement at the dispatch layer: the git fence, read containment, the card ceiling backend, dispatch rules and axioms. Each new module is at most 500 lines and every frozen file in the package is at or under its number, so the package total is the irreducible remainder. The fix round after review adds the rules pin (dispatch/rules_pin.py), the git fence lexer split into dispatch/git_fence_lex.py so git_fence.py stays under the 500 line cap, and the fence's closed bypasses.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     },
     {
@@ -332,25 +332,25 @@
     {
       "package": "src/bonfire/engine",
       "from": 1981,
-      "to": 2100,
-      "lines": 119,
-      "reason": "The hand on report check and the card ceiling in the pipeline. pipeline.py itself is over its frozen number and is NOT raised here; a follow up cleanup pull request moves the hand on check out of it once the stacked pull requests have rebased.",
+      "to": 2175,
+      "lines": 194,
+      "reason": "The hand on report check and the card ceiling in the pipeline. pipeline.py itself is over its frozen number and is NOT raised here; a follow up cleanup pull request moves the hand on check out of it once the stacked pull requests have rebased. The fix round moves the hand on check into engine/hands_on.py and PipelineResult into engine/pipeline_result.py so pipeline.py is back under its frozen 994; a move within the package adds each new module's header and imports.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     },
     {
-      "package": "tests/unit/test_engine_pipeline_tool_policy.py",
-      "from": 664,
-      "to": 665,
-      "lines": 1,
-      "reason": "The file's fake backend now returns every card's report sections, imported from a shared module. The import is the one line, and the inherited docstring cannot be rewrapped shorter without changing its words.",
+      "package": "src/bonfire/handlers",
+      "from": 3280,
+      "to": 3293,
+      "lines": 13,
+      "reason": "wizard.py stood at the 500 line new file cap, and its own budget note says the next change to it must split the module rather than compress it. The reviewer's parse failure template and its renderer move unchanged into handlers/wizard_fail_safe.py; the 13 lines are that module's header, docstring and imports, and the reviewer's working directory fix.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     },
     {
       "package": "tests/unit",
       "from": 75345,
-      "to": 82004,
-      "lines": 6659,
-      "reason": "the agent cards' tests: the card loader, claims and rendering, the card ceiling at the engine and at the backend, the hand on report check and its send back, the reviewer verdict and verify summary sections, the git fence's allow list corpus and rules, read containment, and the switch that runs the whole suite with every card checked. Frozen test files are at or under their numbers except one line in test_engine_pipeline_tool_policy.py, raised separately; test_events.py's growth is cleared by a follow up cleanup pull request.",
+      "to": 82998,
+      "lines": 7653,
+      "reason": "the agent cards' tests: the card loader, claims and rendering, the card ceiling at the engine and at the backend, the hand on report check and its send back, the reviewer verdict and verify summary sections, the git fence's allow list corpus and rules, read containment, and the switch that runs the whole suite with every card checked. Frozen test files are at or under their numbers except one line in test_engine_pipeline_tool_policy.py, raised separately; test_events.py's growth is cleared by a follow up cleanup pull request. The fix round adds the tests for each answered review finding: the reviewer's reads, the tools walls at the card ceiling, the pinned dispatch rules, the hand on check and the card ceiling failing closed, the card events, and the git fence gaps.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     }
   ]

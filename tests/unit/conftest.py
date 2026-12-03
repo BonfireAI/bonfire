@@ -29,7 +29,7 @@ def load_card_checked(role: str, folder: Path | None = None) -> Card:
 @pytest.fixture(autouse=True)
 def _cards_checked_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     if CARDS_CHECKED:
-        monkeypatch.setattr("bonfire.engine.pipeline.load_card", load_card_checked)
+        monkeypatch.setattr("bonfire.engine.hands_on.load_card", load_card_checked)
 
 
 def _git(repo: Path, *args: str) -> str:

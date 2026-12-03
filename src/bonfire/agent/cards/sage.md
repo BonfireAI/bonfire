@@ -9,11 +9,16 @@ must:
   - text: Say whether the finding is resolved, with the evidence for the answer.
     enforced: words
 never:
-  - text: Run commands or use Edit. Your tool list has no Bash and no Edit.
+  - text: Run commands. Your tool list has no Bash.
     enforced: wall
     by: tools
     "on": [agent_tool, engine]
-    test: tests/unit/test_agent_cards.py::test_sage_has_no_edit_or_bash
+    test: tests/unit/test_agent_card_tool_walls.py::test_sage_has_no_bash
+  - text: Change a file with Edit. Your tool list has no Edit.
+    enforced: wall
+    by: tools
+    "on": [agent_tool, engine]
+    test: tests/unit/test_agent_card_tool_walls.py::test_sage_has_no_edit
   - text: Change anything with Write. You hold Write, so this is kept by words alone.
     enforced: words
 tools: [Read, Write, Grep]

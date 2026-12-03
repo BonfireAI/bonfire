@@ -24,8 +24,7 @@ Why the axioms carry no material
 A system prompt is context sent to a remote model on **every** stage of every
 run. So this block carries principles and no material: no path, no repository or
 product name, no identifier, nothing that names a person or a customer. That is
-asserted by a test here and by a case in ``dispatch-rules-check.sh`` which runs
-``outbound-check.sh`` over the composed block, so it is enforced rather than
+asserted by ``tests/unit/test_axioms.py``, so it is enforced rather than
 remembered.
 
 What axioms are not

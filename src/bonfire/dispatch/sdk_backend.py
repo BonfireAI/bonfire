@@ -30,6 +30,7 @@ from bonfire.dispatch.dispatch_rules import (
     apply_dispatch_rules,
     load_dispatch_rules,
 )
+from bonfire.dispatch.rules_pin import RulesPin, pin_rules, verify_pin
 from bonfire.dispatch.security_hooks import _build_security_hooks_dict
 from bonfire.models.envelope import Envelope, ErrorDetail
 
@@ -234,24 +235,35 @@ async def _closing_stream[T](stream: AsyncIterator[T]) -> AsyncIterator[AsyncIte
 DISPATCH_RULES_ENV = "BONFIRE_DISPATCH_RULES"
 
 
-def _apply_rules_from_env(option_kwargs: dict[str, Any]) -> dict[str, Any]:
+def _apply_rules_from_env(
+    option_kwargs: dict[str, Any], pin: RulesPin | None = None
+) -> dict[str, Any]:
     """Apply the canon rules named by :data:`DISPATCH_RULES_ENV`, if set.
+
+    With a *pin*, the pinned rules are applied after the pin is verified; without
+    one the file is read now.
 
     Raises:
         DispatchRulesError: If the variable names a file that is absent or
-            unparseable. A named-but-broken rules file is a caller who intended
-            a boundary and did not get one, and dispatching anyway would hide
-            that. An UNSET variable is a different case and passes through.
+            unparseable, or the pin no longer matches. A named-but-broken rules
+            file is a caller who intended a boundary and did not get one, and
+            dispatching anyway would hide that. An UNSET variable with no pin is
+            a different case and passes through.
     """
     path = os.environ.get(DISPATCH_RULES_ENV)
-    if not path:
+    if pin is not None:
+        verify_pin(pin, path)
+        rules = pin.rules
+    elif not path:
         _rules_logger.warning(
             "%s is unset: this dispatch carries no canon rules, no sandbox and "
             "no disallowed tools. Set it to a DISPATCH-RULES.json to bound it.",
             DISPATCH_RULES_ENV,
         )
         return option_kwargs
-    merged = apply_dispatch_rules(option_kwargs, load_dispatch_rules(path))
+    else:
+        rules = load_dispatch_rules(path)
+    merged = apply_dispatch_rules(option_kwargs, rules)
     _rules_logger.info(
         "dispatch rules applied from %s: %d disallowed tool rule(s), sandbox=%s",
         path,
@@ -309,6 +321,7 @@ class ClaudeSDKBackend:
     ) -> None:
         self._compiler = compiler
         self._bus = bus
+        self._rules_pin: RulesPin | None = None
 
     async def execute(
         self,
@@ -359,7 +372,10 @@ class ClaudeSDKBackend:
             "env": {**_AGENT_ENV},
             "stderr": lambda line: logger.warning("[CLI stderr] %s", line),
         }
-        return ClaudeAgentOptions(**_apply_rules_from_env(option_kwargs))
+        path = os.environ.get(DISPATCH_RULES_ENV)
+        if self._rules_pin is None and path:
+            self._rules_pin = pin_rules(path)
+        return ClaudeAgentOptions(**_apply_rules_from_env(option_kwargs, self._rules_pin))
 
     async def _do_execute(  # noqa: C901
         self,

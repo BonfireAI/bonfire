@@ -11,8 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from bonfire.agent.cards import ROLES, CardError, load_card
-from bonfire.dispatch.tool_policy import _GENERIC_TO_GAMIFIED
+from bonfire.agent.cards import CardError, card_role, load_card
 from bonfire.models.envelope import ErrorDetail
 from bonfire.models.events import CardCeilingApplied
 
@@ -21,7 +20,7 @@ if TYPE_CHECKING:
     from bonfire.models.envelope import Envelope
     from bonfire.protocols import AgentBackend, DispatchOptions
 
-__all__ = ["PENDING_RULING", "CardCeilingBackend", "load_card", "wrap_backend"]
+__all__ = ["PENDING_RULING", "CardCeilingBackend", "card_role", "load_card", "wrap_backend"]
 
 # (card role, tool) -> the reason the tool is kept past the card until a decision lands.
 PENDING_RULING: dict[tuple[str, str], str] = {
@@ -32,11 +31,7 @@ PENDING_RULING: dict[tuple[str, str], str] = {
 }
 
 
-def _card_role(role: str) -> str | None:
-    """The card a stage role reads from (generic names normalized), or ``None``."""
-    normalized = role.strip().lower() if isinstance(role, str) else ""
-    card_role = normalized if normalized in ROLES else _GENERIC_TO_GAMIFIED.get(normalized)
-    return card_role if card_role in ROLES else None
+_card_role = card_role
 
 
 class CardCeilingBackend:

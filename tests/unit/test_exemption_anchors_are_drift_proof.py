@@ -220,6 +220,21 @@ def test_the_ambiguity_measure_reports_two_for_a_deliberately_ambiguous_anchor(
     assert _covered_lines(pinned, root=tmp_path) == [4]
 
 
+def test_the_card_ceiling_holds_no_pending_broad_catch_and_the_count_is_back_to_52() -> None:
+    """The one card ceiling check catches ``CardError`` only, so neither copy is blessed."""
+    data = json.loads(_EXEMPTIONS.read_text(encoding="utf-8"))
+    entries = list(data["entries"])
+    assert entries, "exemptions.json carries no entries, so this test would be vacuous"
+    gone = {"PipelineEngine._card_ceiling_breach", "_card_limits"}
+    pending = [
+        f"{entry['file']} {entry['symbol_or_line']} {entry['rule']}"
+        for entry in entries
+        if str(entry["symbol_or_line"]).strip() in gone and "pending" in entry["approver"]
+    ]
+    assert pending == [], f"pending exemption entries for the card ceiling remain: {pending}"
+    assert data["frozen_count"] == 52, f"frozen_count is {data['frozen_count']}, not 52"
+
+
 def test_the_local_resolver_agrees_with_the_installed_quality_kit() -> None:
     """Round trip: this file's resolver must match the gate it mirrors.
 

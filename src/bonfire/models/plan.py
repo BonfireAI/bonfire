@@ -49,7 +49,7 @@ class GateResult(BaseModel):
 class StageSpec(BaseModel):
     """Immutable specification for a single pipeline stage."""
 
-    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
 
     name: str
     agent_name: str = Field(validation_alias=AliasChoices("agent", "agent_name"))
@@ -60,6 +60,7 @@ class StageSpec(BaseModel):
     parallel_group: str | None = None
     depends_on: list[str] = Field(default_factory=list)
     max_iterations: int = 1
+    max_bounces: int = Field(default=1, ge=0)
     model_override: str | None = Field(
         default=None, validation_alias=AliasChoices("model", "model_override")
     )
@@ -78,12 +79,13 @@ class WorkflowPlan(BaseModel):
       Error messages include the exact cycle path: A -> B -> C -> A.
     """
 
-    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
 
     name: str = Field(validation_alias=AliasChoices("name", "task"))
     workflow_type: WorkflowType
     stages: list[StageSpec] = Field(default_factory=list)
     budget_usd: float = 10.0
+    max_bounces_total: int | None = Field(default=None, ge=0)
     description: str = ""
     task_description: str = ""
 

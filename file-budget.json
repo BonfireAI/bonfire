@@ -2,7 +2,7 @@
   "files": {
     "src/bonfire/dispatch/security_hooks.py": 1329,
     "src/bonfire/dispatch/security_patterns.py": 521,
-    "src/bonfire/engine/pipeline.py": 994,
+    "src/bonfire/engine/pipeline.py": 953,
     "src/bonfire/handlers/merge_preflight.py": 687,
     "src/bonfire/handlers/sage_correction_bounce.py": 904,
     "src/bonfire/onboard/config_generator.py": 560,
@@ -38,7 +38,7 @@
       "purpose": "persona set escaped-quote rewrite + slug-validation parity contract"
     },
     "tests/unit/test_persona_loader.py": 526,
-    "tests/unit/test_plan.py": 655,
+    "tests/unit/test_plan.py": 652,
     "tests/unit/test_prompt_compiler.py": 1256,
     "tests/unit/test_protocols.py": 892,
     "tests/unit/test_safe_write.py": 617,
@@ -146,11 +146,11 @@
   },
   "packages": {
     "src/bonfire/dispatch": 4339,
-    "src/bonfire/engine": 2175,
+    "src/bonfire/engine": 2391,
     "src/bonfire/handlers": 3293,
     "src/bonfire/onboard": 4460,
     "tests/integration": 1794,
-    "tests/unit": 82998
+    "tests/unit": 84293
   },
   "package_raises": [
     {
@@ -351,6 +351,22 @@
       "to": 82998,
       "lines": 7653,
       "reason": "the agent cards' tests: the card loader, claims and rendering, the card ceiling at the engine and at the backend, the hand on report check and its send back, the reviewer verdict and verify summary sections, the git fence's allow list corpus and rules, read containment, and the switch that runs the whole suite with every card checked. Frozen test files are at or under their numbers except one line in test_engine_pipeline_tool_policy.py, raised separately; test_events.py's growth is cleared by a follow up cleanup pull request. The fix round adds the tests for each answered review finding: the reviewer's reads, the tools walls at the card ceiling, the pinned dispatch rules, the hand on check and the card ceiling failing closed, the card events, and the git fence gaps.",
+      "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
+    },
+    {
+      "package": "src/bonfire/engine",
+      "from": 2175,
+      "to": 2391,
+      "lines": 216,
+      "reason": "The runner dials: the bounce cap per stage and per run, the run start card ceiling, the budget checked before every bounce dispatch, and the bounce methods moved out of pipeline.py into their own mixin so pipeline.py returns under its frozen number (994 to 953, ratcheted). The ceiling loop the plan loader and the engine each held is one function now, which removed two broad catches and their pending exemptions.",
+      "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
+    },
+    {
+      "package": "tests/unit",
+      "from": 82998,
+      "to": 84293,
+      "lines": 1295,
+      "reason": "The runner dials' tests: the bounce caps, the budget probe from the review (a failing gate on a 2 dollar budget stops at 2 dollars), the run start and plan ceilings, the one shared ceiling check, and the plan models' refusal tests moved out of the frozen test_plan.py (655 to 652, ratcheted).",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     }
   ]

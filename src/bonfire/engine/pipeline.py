@@ -13,8 +13,10 @@ Sage decisions enforced:
     D3: No ``compiler`` kwarg -- passing it raises ``TypeError``.
     D5: A raising gate is caught by the pipeline's outer try/except.
     D6: ``budget_remaining_usd`` clamped at zero.
-    D7: Single bounce -- target runs, original re-runs, gates re-evaluate
-        ONCE, then halt regardless of second outcome.
+    D7: Bounce cap is a dial -- target runs, original re-runs, gates re-evaluate,
+        repeated while they fail and both ``StageSpec.max_bounces`` (default 1,
+        today's single bounce) and ``WorkflowPlan.max_bounces_total`` (default
+        ``None``, no run wide cap) allow another; a cap halt says which cap.
     D8: PipelineResult has exactly 8 fields (frozen).
     D11: ``PipelineConfig`` has no ``dispatch_timeout_seconds``; pass
          ``timeout_seconds=None`` to ``execute_with_retry``.
@@ -28,9 +30,11 @@ from graphlib import TopologicalSorter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from bonfire.agent.cards import CardError, card_role, plan_ceiling
 from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
+from bonfire.engine.bounce import BounceMixin
 from bonfire.engine.checkpoint import write_progress
 from bonfire.engine.context import ContextBuilder
 from bonfire.engine.gates import UnknownGateError
@@ -66,7 +70,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-class PipelineEngine:
+class PipelineEngine(BounceMixin):
     """Executes a WorkflowPlan as a DAG with gates, bounces, and budget control.
 
     Constructor accepts all dependencies via keyword-only arguments.
@@ -103,6 +107,8 @@ class PipelineEngine:
         self._tool_policy = tool_policy
         self._settings = settings if settings is not None else factory.load_settings_or_default()
         self._checkpoint_sink = checkpoint_sink
+        # Bounces spent so far, per running session; dropped when the run ends.
+        self._run_bounces: dict[str, int] = {}
 
     # -- Public API ----------------------------------------------------------
 
@@ -135,7 +141,10 @@ class PipelineEngine:
         # the halt fired.
         stages_seen: dict[str, Envelope] = dict(completed or {})
         try:
-            return await self._run_inner(plan, sid, stages_seen, start, initial_envelope)
+            try:
+                return await self._run_inner(plan, sid, stages_seen, start, initial_envelope)
+            finally:
+                self._run_bounces.pop(sid, None)
         except Exception as exc:  # noqa: BLE001
             duration = time.monotonic() - start
             error_msg = f"{type(exc).__name__}: {exc}"
@@ -211,6 +220,30 @@ class PipelineEngine:
             )
         )
 
+        # No dispatch happens for a plan that asks more of a card than it allows.
+        breach = self._card_ceiling_breach(plan)
+        if breach is not None:
+            duration = time.monotonic() - start
+            await self._emit(
+                PipelineFailed(
+                    session_id=session_id,
+                    sequence=0,
+                    failed_stage="",
+                    error_message=breach,
+                    total_cost_usd=total_cost,
+                    duration_seconds=duration,
+                    stages_completed=len(stages_done),
+                )
+            )
+            return PipelineResult(
+                success=False,
+                session_id=session_id,
+                stages=stages_done,
+                total_cost_usd=total_cost,
+                duration_seconds=duration,
+                error=breach,
+            )
+
         # Emit StageSkipped for pre-completed stages
         for name in completed:
             await self._emit(
@@ -236,32 +269,18 @@ class PipelineEngine:
             groups = self._group_stages(ready, stage_map)
 
             for group_stages in groups:
-                if len(group_stages) > 1:
-                    halt, total_cost = await self._run_parallel_group(
-                        group_stages,
-                        stage_map,
-                        stages_done,
-                        total_cost,
-                        start,
-                        session_id,
-                        plan,
-                        initial_envelope,
-                    )
-                    if halt is not None:
-                        return halt
-                else:
-                    halt, total_cost = await self._run_single_stage_group(
-                        group_stages[0],
-                        stage_map,
-                        stages_done,
-                        total_cost,
-                        start,
-                        session_id,
-                        plan,
-                        initial_envelope,
-                    )
-                    if halt is not None:
-                        return halt
+                halt, total_cost = await self._run_stage_group(
+                    group_stages,
+                    stage_map,
+                    stages_done,
+                    total_cost,
+                    start,
+                    session_id,
+                    plan,
+                    initial_envelope,
+                )
+                if halt is not None:
+                    return halt
 
                 # Every stage here passed its gates, so the record can advance.
                 # Before the budget check below, not after: this group was paid
@@ -316,7 +335,61 @@ class PipelineEngine:
             duration_seconds=duration,
         )
 
+    @staticmethod
+    def _card_ceiling_breach(plan: WorkflowPlan) -> str | None:
+        """The first stage asking more than its card allows, as a halt message, else ``None``.
+
+        A role with no card passes. A ``CardError`` halts the run; any other fault
+        rises to the run boundary.
+        """
+        for stage in plan.stages:
+            try:
+                breach = plan_ceiling.stage_ceiling_breach(stage)
+            except CardError as exc:
+                return (
+                    f"card ceiling: stage '{stage.name}' cannot be checked, the "
+                    f"{card_role(stage.role)} card cannot be loaded: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+            if breach is not None:
+                return f"card ceiling: {breach}"
+        return None
+
     # -- Parallel / single group dispatch ------------------------------------
+
+    async def _run_stage_group(
+        self,
+        group_stages: list[str],
+        stage_map: dict[str, StageSpec],
+        stages_done: dict[str, Envelope],
+        total_cost: float,
+        start: float,
+        session_id: str,
+        plan: WorkflowPlan,
+        initial_envelope: Envelope | None,
+    ) -> tuple[PipelineResult | None, float]:
+        """Run one group of ready stages, in parallel when it holds more than one."""
+        if len(group_stages) > 1:
+            return await self._run_parallel_group(
+                group_stages,
+                stage_map,
+                stages_done,
+                total_cost,
+                start,
+                session_id,
+                plan,
+                initial_envelope,
+            )
+        return await self._run_single_stage_group(
+            group_stages[0],
+            stage_map,
+            stages_done,
+            total_cost,
+            start,
+            session_id,
+            plan,
+            initial_envelope,
+        )
 
     async def _run_parallel_group(
         self,
@@ -506,6 +579,7 @@ class PipelineEngine:
         :mod:`bonfire.engine.advisor`; only the engine-side wiring is
         parked.
         """
+        stage_start = time.monotonic()
         await self._emit(
             StageStarted(
                 session_id=session_id,
@@ -643,7 +717,7 @@ class PipelineEngine:
                         sequence=0,
                         stage_name=spec.name,
                         agent_name=spec.agent_name,
-                        duration_seconds=0.0,
+                        duration_seconds=time.monotonic() - stage_start,
                         cost_usd=final_env.cost_usd,
                     )
                 )
@@ -732,119 +806,6 @@ class PipelineEngine:
 
         return True, None
 
-    # -- Bounce-back logic ---------------------------------------------------
-
-    async def _handle_bounce(
-        self,
-        plan: WorkflowPlan,
-        spec: StageSpec,
-        gate_result: GateResult,
-        completed: dict[str, Envelope],
-        total_cost: float,
-        session_id: str,
-        stage_map: dict[str, StageSpec],
-        initial_envelope: Envelope | None = None,
-    ) -> tuple[Envelope | None, float, str | None]:
-        """Execute bounce-back: run target stage, then re-run original.
-
-        Returns ``(retry_envelope, cost_delta, failed_handler)``.
-
-        On success, ``retry_envelope`` is the retried original's
-        envelope, ``cost_delta`` is the FULL cost added by the bounce
-        (bounce-target cost + retry cost), and ``failed_handler`` is
-        ``None`` (no halt). The caller must credit ``cost_delta`` to its
-        running total so budget accounting includes the bounce target.
-
-        On every failure branch (no target configured, target lookup
-        miss, bounce-target failed, retry failed, second gate failure)
-        returns ``(None, cost_delta, failed_handler)`` where
-        ``cost_delta`` reflects every dollar the bounce path actually
-        burned before halting. ``failed_handler`` names the bounce
-        TARGET when the target's own execution failed (so the emitted
-        ``PipelineFailed`` event can identify which handler died);
-        ``None`` on every other branch (no bounce attempted, retry
-        failed on the original, second-gate failure — in those cases
-        ``failed_stage`` already names the original stage that broke
-        the contract).
-
-        Earlier versions returned ``(None, cost_delta)`` and the
-        bounce-target's identity was lost from the event stream;
-        threading ``failed_handler`` upward closes the H4 naming gap.
-        """
-        target_name = spec.on_gate_failure
-        if not target_name:
-            return None, 0.0, None
-
-        target_spec = stage_map.get(target_name)
-        if not target_spec:
-            return None, 0.0, None
-
-        # Execute bounce target.
-        bounce_env = await self._execute_stage(
-            target_spec,
-            completed,
-            total_cost,
-            plan,
-            session_id,
-            initial_envelope,
-        )
-        bounce_cost = bounce_env.cost_usd
-        # If the bounce target is a stage already in ``completed``
-        # (typical: bounce target is the DAG-init stage whose work the
-        # original stage's gate flagged), the replacement quietly drops
-        # the prior envelope's cost from
-        # ``sum(env.cost_usd for env in completed.values())``. The
-        # resume-from-checkpoint path reads that sum as the seed total
-        # (engine/pipeline.py:165). Stamp the bounce-target envelope
-        # with the combined cost so the sum-of-stages invariant matches
-        # the engine accumulator. H6.
-        prior_target_env = completed.get(target_name)
-        if prior_target_env is not None:
-            bounce_env = bounce_env.model_copy(
-                update={"cost_usd": prior_target_env.cost_usd + bounce_cost}
-            )
-        completed[target_name] = bounce_env
-        total_cost += bounce_cost
-
-        if bounce_env.status == TaskStatus.FAILED:
-            # Bounce target itself failed -- the dollars it spent still
-            # left the wallet; surface them to the caller so budget
-            # accounting reflects the partial spend. Surface the
-            # bounce-target name so the emitted ``PipelineFailed`` can
-            # identify which handler died (H4).
-            return None, bounce_cost, target_name
-
-        # Re-execute the original stage.
-        retry_env = await self._execute_stage(
-            spec,
-            completed,
-            total_cost,
-            plan,
-            session_id,
-            initial_envelope,
-        )
-        retry_cost = retry_env.cost_usd
-
-        if retry_env.status == TaskStatus.FAILED:
-            # The bounce target SUCCEEDED; the original's retry failed.
-            # ``failed_stage`` already names the original; no
-            # ``failed_handler`` distinction to make on this branch.
-            return None, bounce_cost + retry_cost, None
-
-        # Re-evaluate gates on the retried result (ONCE).
-        passed, _second_failure = await self._evaluate_gates(
-            spec, retry_env, completed, total_cost, session_id
-        )
-        if not passed:
-            # Second gate failure -- halt (no infinite loops). Still
-            # credit the bounce-target + retry cost to the caller. The
-            # bounce TARGET succeeded; the original's retried result
-            # failed the gate — ``failed_stage`` (the original) already
-            # carries operator context.
-            return None, bounce_cost + retry_cost, None
-
-        return retry_env, bounce_cost + retry_cost, None
-
     # -- Gate result handling (shared by parallel + sequential) ---------------
 
     async def _handle_gate_result(
@@ -884,8 +845,15 @@ class PipelineEngine:
         # bounce-target halt branches.
         bounce_cost_delta = 0.0
         failed_handler: str | None = None
+        cap: str | None = None
         if spec.on_gate_failure:
-            retry_env, bounce_cost_delta, failed_handler = await self._handle_bounce(
+            (
+                retry_env,
+                bounce_cost_delta,
+                failed_handler,
+                gate_failure,
+                cap,
+            ) = await self._handle_bounce(
                 plan,
                 spec,
                 gate_failure,
@@ -896,19 +864,8 @@ class PipelineEngine:
                 initial_envelope,
             )
             if retry_env is not None:
-                # Stamp ``retry_env`` with the combined cost of the
-                # original (already in ``stages_done`` at this point —
-                # the caller wrote it before invoking us) PLUS the
-                # retry. Replacing ``stages_done[spec.name] = retry_env``
-                # without this stamp drops the original's cost from
-                # ``sum(env.cost_usd for env in stages_done.values())``,
-                # which the resume-from-checkpoint path reads as the
-                # seed total_cost (engine/pipeline.py:165). H6.
-                original_env = stages_done.get(spec.name)
-                if original_env is not None:
-                    retry_env = retry_env.model_copy(
-                        update={"cost_usd": original_env.cost_usd + retry_env.cost_usd}
-                    )
+                # ``retry_env`` already carries the original's cost plus every
+                # retry's (H6), and ``_handle_bounce`` has recorded it.
                 stages_done[spec.name] = retry_env
                 return None, bounce_cost_delta
 
@@ -918,12 +875,21 @@ class PipelineEngine:
         # dollar that left the wallet.
         total_cost += bounce_cost_delta
         duration = time.monotonic() - start
+        error_msg = gate_failure.message
+        if cap is not None:
+            what = (
+                f"budget exceeded before a bounce dispatch (spent ${total_cost:.2f} "
+                f"of ${plan.budget_usd:.2f})"
+                if cap.startswith("budget_usd")
+                else f"bounce cap reached ({cap})"
+            )
+            error_msg = f"{what}: {gate_failure.message}"
         await self._emit(
             PipelineFailed(
                 session_id=session_id,
                 sequence=0,
                 failed_stage=stage_name,
-                error_message=gate_failure.message,
+                error_message=error_msg,
                 total_cost_usd=total_cost,
                 failed_handler=failed_handler,
                 duration_seconds=duration,
@@ -937,7 +903,7 @@ class PipelineEngine:
                 stages=stages_done,
                 total_cost_usd=total_cost,
                 duration_seconds=duration,
-                error=gate_failure.message,
+                error=error_msg,
                 failed_stage=stage_name,
                 gate_failure=gate_failure,
             ),

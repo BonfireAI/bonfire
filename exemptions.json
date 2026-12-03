@@ -23,6 +23,13 @@
       "approver": "BubbleGum mount (v1.0.1 gate-adoption), 2026-06-22 — pending Anta's blessing via PR #227"
     },
     {
+      "file": "src/bonfire/dispatch/card_ceiling.py",
+      "symbol_or_line": "CardCeilingBackend.execute",
+      "rule": "BLE001",
+      "reason": "the card ceiling's own fault must never block a dispatch: on a fault the stage keeps the tools it asked for (the ceiling fails open) and, when an event bus is wired, the fault is recorded in the CardCeilingApplied event",
+      "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
+    },
+    {
       "file": "src/bonfire/dispatch/runner.py",
       "symbol_or_line": "execute_with_retry",
       "rule": "BLE001",

@@ -176,7 +176,7 @@ class TestTheHandlerBuildsThemProperly:
     """The options class carrying a field is worth nothing if the one
     construction site in ``src/`` leaves it at its default."""
 
-    async def test_the_handler_passes_its_repo_path_as_cwd(self, tmp_path: Path) -> None:
+    async def test_the_handler_passes_its_repo_path_as_cwd(self, correction_repo: Path) -> None:
         from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
         from bonfire.models.config import PipelineConfig
         from bonfire.models.plan import StageSpec
@@ -202,7 +202,7 @@ class TestTheHandlerBuildsThemProperly:
             backend=_CapturingBackend(),
             classifier=_Classifier(),
             config=PipelineConfig(max_turns=7, max_budget_usd=1.5),
-            repo_path=tmp_path,
+            repo_path=correction_repo,
         )
         await handler.handle(
             StageSpec(name="sage", agent_name="sage", role="synthesizer"),
@@ -211,7 +211,7 @@ class TestTheHandlerBuildsThemProperly:
         )
 
         assert seen, "the handler never dispatched"
-        assert seen[0].cwd == str(tmp_path), (
+        assert seen[0].cwd == str(correction_repo), (
             "an empty cwd makes the backend trust the target repo's own settings files"
         )
         assert seen[0].max_turns == 7

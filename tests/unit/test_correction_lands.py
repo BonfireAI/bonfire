@@ -1,0 +1,245 @@
+"""The correction lands: the stage watches its own tree, never a sha from prose.
+
+Cases C1 to C7 of the correction lands contract. Each runs the correction stage
+against a real git repository, with a stand in for the knight that changes files
+the way the knight's Edit tool would and that cannot commit. The stage must find
+the knight's change itself, hold it to the knight card's ``writes.only`` patterns,
+and hand what passes to bard as ``file_modified`` artifacts.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from bonfire.models.envelope import (
+    META_CORRECTION_ESCALATED,
+    META_CORRECTION_VERDICT,
+    Artifact,
+    Envelope,
+)
+from bonfire.models.plan import StageSpec
+
+_TEST_FILE = "tests/test_mod.py"
+_SRC_FILE = "src/pkg/mod.py"
+
+
+class _Knight:
+    """Stand in backend: records the options, changes the named files, then replies."""
+
+    def __init__(self, repo: Path, edit: Any, *paths: str, reply: str = "marks corrected") -> None:
+        self.repo = repo
+        self.edit = edit
+        self.paths = paths
+        self.reply = reply
+        self.options: list[Any] = []
+
+    async def execute(self, envelope: Envelope, *, options: Any) -> Envelope:
+        self.options.append(options)
+        self.edit(self.repo, *self.paths)
+        return envelope.with_result(self.reply)
+
+    async def health_check(self) -> bool:
+        return True
+
+
+class _Bus:
+    def __init__(self) -> None:
+        self.events: list[Any] = []
+
+    async def emit(self, event: Any) -> None:
+        self.events.append(event)
+
+    def correction_paths(self) -> list[Any]:
+        return [e for e in self.events if getattr(e, "event_type", "") == "correction.paths"]
+
+
+class _Runner:
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+
+    def run(self, args: Any) -> SimpleNamespace:
+        self.calls.append(args)
+        return SimpleNamespace(returncode=0)
+
+
+def _stage() -> StageSpec:
+    return StageSpec(
+        name="sage_correction_bounce",
+        agent_name="sage-correction",
+        role="synthesizer",
+        handler_name="sage_correction_bounce",
+        depends_on=["warrior"],
+    )
+
+
+async def _run(
+    knight: _Knight,
+    repo_path: Path | None,
+    envelope: Envelope | None = None,
+) -> tuple[Envelope, _Bus, _Runner]:
+    from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
+
+    bus, runner = _Bus(), _Runner()
+    handler = SageCorrectionBounceHandler(
+        backend=knight,
+        repo_path=repo_path,
+        event_bus=bus,
+        pytest_runner=runner,
+        config=None,
+    )
+    result = await handler.handle(
+        _stage(),
+        envelope or Envelope(task="correct the marks"),
+        {"classifier_verdict": "sage_under_marked"},
+    )
+    return result, bus, runner
+
+
+def _files(envelope: Envelope) -> list[tuple[str, str]]:
+    return [(a.name, a.artifact_type) for a in envelope.artifacts]
+
+
+def _one_event(bus: _Bus) -> Any:
+    events = bus.correction_paths()
+    assert len(events) == 1, f"expected one correction.paths event per cycle, got {len(events)}"
+    return events[0]
+
+
+@pytest.mark.asyncio
+async def test_c1_a_test_edit_is_handed_on_and_nothing_is_committed(
+    correction_repo: Path, git_head: Any, knight_edits: Any
+) -> None:
+    head = git_head(correction_repo)
+    result, bus, runner = await _run(
+        _Knight(correction_repo, knight_edits, _TEST_FILE), correction_repo
+    )
+
+    assert result.metadata.get(META_CORRECTION_VERDICT) == "corrected"
+    assert git_head(correction_repo) == head, "the correction stage must commit nothing"
+    assert _files(result) == [(_TEST_FILE, "file_modified")], (
+        "the knight's changed test file must reach bard as a file_modified artifact"
+    )
+    event = _one_event(bus)
+    assert event.stage_name == "sage_correction_bounce"
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [_TEST_FILE], [])
+    assert len(runner.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_c1_a_path_already_listed_is_not_listed_twice(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    listed = Artifact(name=_TEST_FILE, content="", artifact_type="file_modified")
+    envelope = Envelope(task="correct the marks", artifacts=[listed])
+    result, bus, _ = await _run(
+        _Knight(correction_repo, knight_edits, _TEST_FILE), correction_repo, envelope
+    )
+
+    assert [a.name for a in result.artifacts].count(_TEST_FILE) == 1
+    assert _one_event(bus).handed_on == [_TEST_FILE]
+
+
+@pytest.mark.asyncio
+async def test_c2_the_warriors_pending_change_is_not_the_knights(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_STRAY_PATHS
+
+    knight_edits(correction_repo, _SRC_FILE)  # the warrior's work, uncommitted until bard
+    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, _TEST_FILE), correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) in (None, [])
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is not True
+    assert result.metadata.get(META_CORRECTION_VERDICT) == "corrected"
+    assert _files(result) == [(_TEST_FILE, "file_modified")]
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [_TEST_FILE], [])
+
+
+@pytest.mark.asyncio
+async def test_c3_a_sha_in_prose_with_no_change_is_no_correction(
+    correction_repo: Path, git_head: Any, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    head = git_head(correction_repo)
+    knight = _Knight(correction_repo, knight_edits, reply="correction commit sha deadbeef")
+    result, bus, runner = await _run(knight, correction_repo)
+
+    assert result.error is None, f"the stage crashed: {result.error}"
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "no_correction_made"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.artifacts == []
+    assert runner.calls == [], "with no correction there is nothing to rerun"
+    assert git_head(correction_repo) == head
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("no_correction_made", [], [])
+
+
+@pytest.mark.asyncio
+async def test_c4_a_change_outside_the_card_stops_the_hand_on(
+    correction_repo: Path, git_head: Any, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import (
+        META_CORRECTION_ESCALATION_REASON,
+        META_CORRECTION_STRAY_PATHS,
+    )
+
+    head = git_head(correction_repo)
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE, _SRC_FILE)
+    result, bus, runner = await _run(knight, correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "stray_paths"
+    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) == [_SRC_FILE]
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.artifacts == [], "nothing is handed on when any path strays"
+    assert runner.calls == []
+    assert git_head(correction_repo) == head
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("stray_paths", [], [_SRC_FILE])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    ["tests/test_new.py", "test_root.py", "src/pkg/tests/helper.py", "src/pkg/conftest.py"],
+)
+async def test_c5_a_new_or_nested_file_inside_the_patterns_is_handed_on(
+    correction_repo: Path, knight_edits: Any, path: str
+) -> None:
+    result, bus, _ = await _run(_Knight(correction_repo, knight_edits, path), correction_repo)
+
+    assert _files(result) == [(path, "file_modified")], (
+        f"{path} is untracked and inside the knight card's writes.only; it must be handed on"
+    )
+    assert result.metadata.get(META_CORRECTION_VERDICT) == "corrected"
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("handed_on", [path], [])
+
+
+@pytest.mark.asyncio
+async def test_c6_no_repo_path_means_no_dispatch(correction_repo: Path, knight_edits: Any) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE)
+    result, _, runner = await _run(knight, None)
+
+    assert knight.options == [], "a stage that cannot observe its tree must not dispatch"
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "tree_unobservable"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_c7_the_knight_is_dispatched_with_read_and_edit_only(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE)
+    await _run(knight, correction_repo)
+
+    assert len(knight.options) == 1
+    assert set(knight.options[0].tools) == {"Read", "Edit"}

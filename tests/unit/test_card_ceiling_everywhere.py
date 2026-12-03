@@ -318,7 +318,10 @@ async def test_wizard_options_wider_than_its_card_are_capped_at_the_backend(
     assert list(event.dropped) == ["Grep", "Glob"]
 
 
-async def _run_sage_correction(inner: _Recorder, *, raw: bool = False) -> list[BonfireEvent]:
+async def _run_sage_correction(
+    inner: _Recorder, repo: Path, *, raw: bool = False
+) -> list[BonfireEvent]:
+    """Run the correction stage over *repo*, a git repository; without one it dispatches nothing."""
     from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
 
     class _Verdict:
@@ -334,6 +337,7 @@ async def _run_sage_correction(inner: _Recorder, *, raw: bool = False) -> list[B
         classifier=_Classifier(),
         config=PipelineConfig(),
         event_bus=bus,
+        repo_path=repo,
     )
     await handler.handle(
         StageSpec(name="sage", agent_name="sage", role="synthesizer"),
@@ -344,11 +348,13 @@ async def _run_sage_correction(inner: _Recorder, *, raw: bool = False) -> list[B
     return seen
 
 
-async def test_the_correction_is_dispatched_as_the_knight_with_read_and_edit() -> None:
+async def test_the_correction_is_dispatched_as_the_knight_with_read_and_edit(
+    correction_repo: Path,
+) -> None:
     from bonfire.handlers.sage_dispatch_options import SageCorrectionDispatchOptions
 
     inner = _Recorder()
-    event = _one(await _run_sage_correction(inner))
+    event = _one(await _run_sage_correction(inner, correction_repo))
     received = inner.calls[0][1]
     assert isinstance(received, SageCorrectionDispatchOptions), "the capped copy lost its type"
     assert _card_role(received.role) == "knight", (
@@ -362,9 +368,11 @@ async def test_the_correction_is_dispatched_as_the_knight_with_read_and_edit() -
     assert dict(event.pending) == {}, f"the correction kept a tool pending: {dict(event.pending)}"
 
 
-async def test_the_sage_never_reaches_the_backend_holding_edit_yet_the_correction_does() -> None:
+async def test_the_sage_never_reaches_the_backend_holding_edit_yet_the_correction_does(
+    correction_repo: Path,
+) -> None:
     inner = _Recorder()
-    await _run_sage_correction(inner)
+    await _run_sage_correction(inner, correction_repo)
     sage_with_edit = [
         o.role for _, o in inner.calls if _card_role(o.role) == "sage" and "Edit" in o.tools
     ]
@@ -421,13 +429,14 @@ async def test_wizard_handler_built_with_a_raw_backend_still_caps_at_its_card(
 
 async def test_sage_handler_built_with_a_raw_backend_caps_the_knight_with_nothing_pending(
     monkeypatch: pytest.MonkeyPatch,
+    correction_repo: Path,
 ) -> None:
     monkeypatch.setattr(
         "bonfire.handlers.sage_correction_bounce.SAGE_CORRECTION_ALLOWED_TOOLS",
         frozenset({"Read", "Edit", "Bash"}),
     )
     inner = _Recorder()
-    seen = await _run_sage_correction(inner, raw=True)
+    seen = await _run_sage_correction(inner, correction_repo, raw=True)
     event = _one(seen)
     assert event.role == "knight", f"the correction was capped at the {event.role!r} card"
     assert sorted(inner.calls[0][1].tools) == ["Edit", "Read"], (

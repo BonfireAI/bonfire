@@ -4,16 +4,19 @@
 """One pipeline calls one shared service through a declared Nexus contract, on a real server.
 
 The Temporal server does not enforce this wall today. An endpoint names no allowed callers,
-and the dev server has no authorizer, so any namespace on it may call any endpoint. The
-runner enforces the wall, through ``bonfire.temporal.nexus_client``, which refuses an
-endpoint the pipeline's topology does not name; the unit tests hold that refusal. The
-asserts here are structure: the answer arrives through the endpoint, the call is in the
-caller's history, the pipeline namespace runs no worker for the service, and the shared
-namespace cannot see the caller's run.
+and the dev server has no authorizer, so any namespace on it may call any endpoint.
+Bonfire's call helper, ``bonfire.temporal.nexus_client``, refuses an endpoint the
+pipeline's topology does not name, before any call into Temporal; the unit tests prove that
+refusal. The wall covers only calls made through the helper; a runner that routes every call
+through it is a later step. The asserts here are structure: the answer arrives through the
+endpoint, the call is in the caller's history, the pipeline namespace runs no worker for the
+service, and the shared namespace cannot see the caller's run.
 
-Skipped unless ``BONFIRE_TEMPORAL_ADDRESS`` names a running server. Nothing here starts or
-downloads one. Namespaces and the endpoint are named from
-``BONFIRE_TEMPORAL_NAMESPACE_PREFIX`` (default ``bonfire-test``) and created only if absent.
+This module needs a live Temporal server. It is marked ``live``, so it is deselected by
+default, and it runs with ``-m live`` and ``BONFIRE_TEMPORAL_ADDRESS`` set to the server's
+address; with the address unset it skips. Nothing here starts or downloads a server.
+Namespaces and the endpoint are named from ``BONFIRE_TEMPORAL_NAMESPACE_PREFIX`` (default
+``bonfire-test``) and created only if absent.
 """
 
 from __future__ import annotations
@@ -67,9 +70,12 @@ ENDPOINT = f"{PREFIX}-code-graph"
 SERVICE_QUEUE = f"{PREFIX}-code-graph"
 CALLER_QUEUE = f"{PREFIX}-pipeline-caller"
 
-pytestmark = pytest.mark.skipif(
-    not ADDRESS, reason="BONFIRE_TEMPORAL_ADDRESS is not set; no Temporal server to call"
-)
+pytestmark = [
+    pytest.mark.live,
+    pytest.mark.skipif(
+        not ADDRESS, reason="BONFIRE_TEMPORAL_ADDRESS is not set; no Temporal server to call"
+    ),
+]
 
 
 @nexusrpc.handler.service_handler(service=CodeGraph)

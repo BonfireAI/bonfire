@@ -5,9 +5,11 @@
 
 A pipeline reaches a shared service only through a contract both sides import, and only
 through an endpoint its own ``PipelineTopology`` names. The Temporal server does not refuse
-a call to an undeclared endpoint: an endpoint carries no list of allowed callers. So the
-refusal tests below are the enforcement of that wall, not a description of it. Bonfire's
-``nexus_client`` refuses an undeclared endpoint before it calls anything in ``temporalio``.
+a call to an undeclared endpoint today: an endpoint names no allowed callers, and the dev
+server has no authorizer. Bonfire's call helper, ``bonfire.temporal.nexus_client``, refuses
+an endpoint the pipeline's topology does not name, before any call into Temporal. That helper
+is the enforcement, and the refusal tests below prove it. The wall covers only calls made
+through the helper; a runner that routes every call through it is a later step.
 """
 
 from __future__ import annotations

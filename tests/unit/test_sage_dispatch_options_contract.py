@@ -42,6 +42,7 @@ from typing import Any
 import pytest
 
 import bonfire.dispatch.sdk_backend as sdk_backend
+from bonfire.dispatch.card_ceiling import _card_role
 from bonfire.dispatch.sdk_backend import ClaudeSDKBackend
 from bonfire.events.bus import EventBus
 from bonfire.handlers.sage_correction_bounce import SageCorrectionDispatchOptions
@@ -124,6 +125,14 @@ class TestSageDiscipline:
 
     def test_correction_mode_defaults_true(self) -> None:
         assert SageCorrectionDispatchOptions().correction_mode is True
+
+    def test_the_default_role_reads_the_knights_card(self) -> None:
+        # The correction edits xfail marks in tests; the sage judges and never edits.
+        role = SageCorrectionDispatchOptions().role
+        assert _card_role(role) == "knight", (
+            f"SageCorrectionDispatchOptions dispatches as {role!r}, card {_card_role(role)!r}; "
+            "the correction is the knight's edit, not the sage's"
+        )
 
 
 class TestAgainstTheRealBackend:

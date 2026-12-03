@@ -9,9 +9,9 @@
 wrapped backend to the engine and to every handler, so the wizard and the sage
 correction stage are capped too.
 
-The sage stage keeps its Edit for now through ``PENDING_RULING``, listed under the
-event's ``pending``. The strict expected failure below is pending a decision on
-whether a judge may edit.
+The sage is a judge and never edits what it judges. The correction stage dispatches
+its edit as the knight, whose card lists Edit, and ``PENDING_RULING`` names nothing,
+so no stage keeps a tool past its card.
 
 Seams this file assumes (the test writer's choice, not the contract's):
 ``wrap_backend(backend, *, bus)`` is the one way to wrap, returning an already wrapped
@@ -40,7 +40,6 @@ from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
 
 _CEILING = "card.ceiling"
-_PENDING_REASON = "pending a decision on whether the sage correction stage may edit"
 
 
 def _report(role: Any) -> str:
@@ -182,14 +181,19 @@ async def test_broken_card_returns_a_failed_envelope_and_never_reaches_the_inner
     assert "repair" in message or "restore" in message, f"no fix is named: {message!r}"
 
 
-async def test_a_role_with_a_pending_tool_keeps_nothing_else_past_its_card() -> None:
+async def test_the_sage_asking_for_edit_reaches_the_backend_with_read_only() -> None:
     bus, seen = _bus()
     inner = _Recorder()
     await _wrap(inner, bus).execute(
         Envelope(task="t"), options=DispatchOptions(tools=["Edit", "Bash", "Read"], role="sage")
     )
-    assert inner.calls[0][1].tools == ["Edit", "Read"]
-    assert list(_one(seen).dropped) == ["Bash"], "a tool outside the pending map was kept"
+    assert inner.calls[0][1].tools == ["Read"], (
+        f"the sage reached the backend holding {inner.calls[0][1].tools}; its card lists no "
+        "Edit and no stage may keep a tool past a card"
+    )
+    event = _one(seen)
+    assert list(event.dropped) == ["Edit", "Bash"]
+    assert dict(event.pending) == {}, f"the sage's Edit is still pending: {dict(event.pending)}"
 
 
 async def test_the_pending_allowance_is_for_the_sage_alone() -> None:
@@ -204,12 +208,12 @@ async def test_the_pending_allowance_is_for_the_sage_alone() -> None:
     assert dict(event.pending) == {}
 
 
-def test_the_pending_map_holds_one_named_allowance() -> None:
+def test_the_pending_map_names_no_allowance() -> None:
     from bonfire.dispatch.card_ceiling import PENDING_RULING
 
-    assert set(PENDING_RULING) == {("sage", "Edit")}, f"allowances: {sorted(PENDING_RULING)}"
-    assert "pending a decision" in PENDING_RULING[("sage", "Edit")], (
-        f"the allowance lacks 'pending a decision': {PENDING_RULING[('sage', 'Edit')]!r}"
+    assert PENDING_RULING == {}, (
+        f"PENDING_RULING holds {sorted(PENDING_RULING)}: no stage may keep a tool past a card; "
+        "a new allowance needs this test changed with it"
     )
 
 
@@ -340,26 +344,37 @@ async def _run_sage_correction(inner: _Recorder, *, raw: bool = False) -> list[B
     return seen
 
 
-async def test_the_sage_correction_keeps_edit_and_the_event_lists_it_pending() -> None:
-    from bonfire.dispatch.card_ceiling import PENDING_RULING
+async def test_the_correction_is_dispatched_as_the_knight_with_read_and_edit() -> None:
     from bonfire.handlers.sage_dispatch_options import SageCorrectionDispatchOptions
 
     inner = _Recorder()
     event = _one(await _run_sage_correction(inner))
     received = inner.calls[0][1]
     assert isinstance(received, SageCorrectionDispatchOptions), "the capped copy lost its type"
+    assert _card_role(received.role) == "knight", (
+        f"the correction reached the backend as role {received.role!r}, card "
+        f"{_card_role(received.role)!r}; it edits tests, so it is the knight's dispatch"
+    )
     assert sorted(received.tools) == ["Edit", "Read"]
-    assert event.role == "sage"
+    assert event.role == "knight"
     assert sorted(event.granted) == ["Edit", "Read"]
     assert list(event.dropped) == []
-    assert dict(event.pending) == {"Edit": PENDING_RULING[("sage", "Edit")]}
+    assert dict(event.pending) == {}, f"the correction kept a tool pending: {dict(event.pending)}"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=_PENDING_REASON)
-async def test_the_sage_correction_reaches_the_backend_without_edit() -> None:
+async def test_the_sage_never_reaches_the_backend_holding_edit_yet_the_correction_does() -> None:
     inner = _Recorder()
     await _run_sage_correction(inner)
-    assert "Edit" not in inner.calls[0][1].tools, "the sage correction dispatch holds Edit"
+    sage_with_edit = [
+        o.role for _, o in inner.calls if _card_role(o.role) == "sage" and "Edit" in o.tools
+    ]
+    assert sage_with_edit == [], (
+        f"the sage reached the backend holding Edit as {sage_with_edit}; a judge never edits "
+        "what it judges"
+    )
+    # Emptying the allowance alone would leave the sage with Read and the correction unmade.
+    holding_edit = [o.role for _, o in inner.calls if "Edit" in o.tools]
+    assert holding_edit, "no dispatch from the correction stage holds Edit; it can never land"
 
 
 # ---------------------------------------------------------------------------
@@ -404,23 +419,22 @@ async def test_wizard_handler_built_with_a_raw_backend_still_caps_at_its_card(
     assert list(_one(seen).dropped) == ["Grep", "Glob"]
 
 
-async def test_sage_handler_built_with_a_raw_backend_keeps_only_read_and_pending_edit(
+async def test_sage_handler_built_with_a_raw_backend_caps_the_knight_with_nothing_pending(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from bonfire.dispatch.card_ceiling import PENDING_RULING
-
     monkeypatch.setattr(
         "bonfire.handlers.sage_correction_bounce.SAGE_CORRECTION_ALLOWED_TOOLS",
         frozenset({"Read", "Edit", "Bash"}),
     )
     inner = _Recorder()
     seen = await _run_sage_correction(inner, raw=True)
+    event = _one(seen)
+    assert event.role == "knight", f"the correction was capped at the {event.role!r} card"
     assert sorted(inner.calls[0][1].tools) == ["Edit", "Read"], (
         f"a sage handler built directly dispatched {inner.calls[0][1].tools}"
     )
-    event = _one(seen)
     assert list(event.dropped) == ["Bash"]
-    assert dict(event.pending) == {"Edit": PENDING_RULING[("sage", "Edit")]}
+    assert dict(event.pending) == {}
 
 
 def test_no_constructor_wraps_an_already_wrapped_backend_twice() -> None:

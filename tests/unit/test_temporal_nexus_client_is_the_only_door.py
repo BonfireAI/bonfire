@@ -5,8 +5,9 @@
 
 ``temporalio.workflow.create_nexus_client`` returns a client for any endpoint, so the guard in
 ``bonfire.temporal.nexus_client`` would be opt in. The repository's ruff config bans the direct
-call with TID251, and the private routes behind it, and the private client class Temporal re-exports, and lets exactly one file use it,
-``src/bonfire/temporal/nexus.py``, where the helper lives. These tests run the repository's own ruff config, not a copy of it.
+call with TID251, and the private routes behind it, and the private client class Temporal
+re-exports, and lets exactly one file use it, ``src/bonfire/temporal/nexus.py``, where the
+helper lives. These tests run the repository's own ruff config, not a copy of it.
 """
 
 from __future__ import annotations
@@ -79,7 +80,8 @@ SPELLINGS = {
         "\n"
         "\n"
         "def build(service: type) -> object:\n"
-        '    return temporalio.workflow.create_nexus_client(service=service, endpoint="anything")\n',
+        "    return temporalio.workflow.create_nexus_client("
+        'service=service, endpoint="anything")\n',
         "create_nexus_client",
     ),
     "imported_module": (
@@ -119,7 +121,8 @@ SPELLINGS = {
         "\n"
         "\n"
         "def build(service: type) -> object:\n"
-        '    return temporalio.workflow._nexus._NexusClient(service=service, endpoint="anything")\n',
+        "    return temporalio.workflow._nexus._NexusClient("
+        'service=service, endpoint="anything")\n',
         PRIVATE[1],
     ),
     "reexported_client_class": (

@@ -296,32 +296,18 @@ class PipelineEngine:
             groups = self._group_stages(ready, stage_map)
 
             for group_stages in groups:
-                if len(group_stages) > 1:
-                    halt, total_cost = await self._run_parallel_group(
-                        group_stages,
-                        stage_map,
-                        stages_done,
-                        total_cost,
-                        start,
-                        session_id,
-                        plan,
-                        initial_envelope,
-                    )
-                    if halt is not None:
-                        return halt
-                else:
-                    halt, total_cost = await self._run_single_stage_group(
-                        group_stages[0],
-                        stage_map,
-                        stages_done,
-                        total_cost,
-                        start,
-                        session_id,
-                        plan,
-                        initial_envelope,
-                    )
-                    if halt is not None:
-                        return halt
+                halt, total_cost = await self._run_stage_group(
+                    group_stages,
+                    stage_map,
+                    stages_done,
+                    total_cost,
+                    start,
+                    session_id,
+                    plan,
+                    initial_envelope,
+                )
+                if halt is not None:
+                    return halt
 
                 # Every stage here passed its gates, so the record can advance.
                 # Before the budget check below, not after: this group was paid
@@ -407,6 +393,40 @@ class PipelineEngine:
         return None
 
     # -- Parallel / single group dispatch ------------------------------------
+
+    async def _run_stage_group(
+        self,
+        group_stages: list[str],
+        stage_map: dict[str, StageSpec],
+        stages_done: dict[str, Envelope],
+        total_cost: float,
+        start: float,
+        session_id: str,
+        plan: WorkflowPlan,
+        initial_envelope: Envelope | None,
+    ) -> tuple[PipelineResult | None, float]:
+        """Run one group of ready stages, in parallel when it holds more than one."""
+        if len(group_stages) > 1:
+            return await self._run_parallel_group(
+                group_stages,
+                stage_map,
+                stages_done,
+                total_cost,
+                start,
+                session_id,
+                plan,
+                initial_envelope,
+            )
+        return await self._run_single_stage_group(
+            group_stages[0],
+            stage_map,
+            stages_done,
+            total_cost,
+            start,
+            session_id,
+            plan,
+            initial_envelope,
+        )
 
     async def _run_parallel_group(
         self,
@@ -922,6 +942,61 @@ class PipelineEngine:
 
     # -- Bounce-back logic ---------------------------------------------------
 
+    def _bounce_cap_reached(
+        self, plan: WorkflowPlan, spec: StageSpec, session_id: str, stage_bounces: int
+    ) -> str | None:
+        """The cap that forbids another bounce (``"max_bounces=N"``), else ``None``.
+
+        The stage's own cap is read before the run wide one.
+        """
+        if stage_bounces >= spec.max_bounces:
+            return f"max_bounces={spec.max_bounces}"
+        run_cap = plan.max_bounces_total
+        if run_cap is not None and self._run_bounces.get(session_id, 0) >= run_cap:
+            return f"max_bounces_total={run_cap}"
+        return None
+
+    async def _run_bounce_target(
+        self,
+        target_spec: StageSpec,
+        completed: dict[str, Envelope],
+        total_cost: float,
+        plan: WorkflowPlan,
+        session_id: str,
+        initial_envelope: Envelope | None,
+    ) -> tuple[Envelope, float]:
+        """Run the bounce target and record it in ``completed``.
+
+        Returns ``(recorded_envelope, bounce_cost)``: the recorded envelope carries the
+        prior target envelope's cost plus this run's, and ``bounce_cost`` is this run's
+        alone.
+        """
+        bounce_env = await self._execute_stage(
+            target_spec,
+            completed,
+            total_cost,
+            plan,
+            session_id,
+            initial_envelope,
+        )
+        bounce_cost = bounce_env.cost_usd
+        # If the bounce target is a stage already in ``completed``
+        # (typical: bounce target is the DAG-init stage whose work the
+        # original stage's gate flagged), the replacement quietly drops
+        # the prior envelope's cost from
+        # ``sum(env.cost_usd for env in completed.values())``. The
+        # resume-from-checkpoint path reads that sum as the starting total
+        # (engine/pipeline.py:165). Stamp the bounce-target envelope
+        # with the combined cost so the sum-of-stages invariant matches
+        # the engine accumulator. H6.
+        prior_target_env = completed.get(target_spec.name)
+        if prior_target_env is not None:
+            bounce_env = bounce_env.model_copy(
+                update={"cost_usd": prior_target_env.cost_usd + bounce_cost}
+            )
+        completed[target_spec.name] = bounce_env
+        return bounce_env, bounce_cost
+
     async def _handle_bounce(
         self,
         plan: WorkflowPlan,
@@ -977,16 +1052,13 @@ class PipelineEngine:
         original_cost = original_env.cost_usd if original_env is not None else 0.0
 
         while True:
-            if stage_bounces >= spec.max_bounces:
-                return None, cost_delta, None, failure, f"max_bounces={spec.max_bounces}"
-            run_cap = plan.max_bounces_total
-            if run_cap is not None and self._run_bounces.get(session_id, 0) >= run_cap:
-                return None, cost_delta, None, failure, f"max_bounces_total={run_cap}"
+            cap = self._bounce_cap_reached(plan, spec, session_id, stage_bounces)
+            if cap is not None:
+                return None, cost_delta, None, failure, cap
             stage_bounces += 1
             self._run_bounces[session_id] = self._run_bounces.get(session_id, 0) + 1
 
-            # Execute bounce target.
-            bounce_env = await self._execute_stage(
+            bounce_env, bounce_cost = await self._run_bounce_target(
                 target_spec,
                 completed,
                 total_cost + cost_delta,
@@ -994,22 +1066,6 @@ class PipelineEngine:
                 session_id,
                 initial_envelope,
             )
-            bounce_cost = bounce_env.cost_usd
-            # If the bounce target is a stage already in ``completed``
-            # (typical: bounce target is the DAG-init stage whose work the
-            # original stage's gate flagged), the replacement quietly drops
-            # the prior envelope's cost from
-            # ``sum(env.cost_usd for env in completed.values())``. The
-            # resume-from-checkpoint path reads that sum as the starting total
-            # (engine/pipeline.py:165). Stamp the bounce-target envelope
-            # with the combined cost so the sum-of-stages invariant matches
-            # the engine accumulator. H6.
-            prior_target_env = completed.get(target_name)
-            if prior_target_env is not None:
-                bounce_env = bounce_env.model_copy(
-                    update={"cost_usd": prior_target_env.cost_usd + bounce_cost}
-                )
-            completed[target_name] = bounce_env
             cost_delta += bounce_cost
 
             if bounce_env.status == TaskStatus.FAILED:

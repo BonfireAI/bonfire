@@ -415,6 +415,27 @@ class SecurityDenied(BonfireEvent):
 
 
 # ---------------------------------------------------------------------------
+# Card ceiling events (1)
+# ---------------------------------------------------------------------------
+
+
+class CardCeilingApplied(BonfireEvent):
+    """Emitted on every dispatch of a card role: what the policy asked, what the card allowed.
+
+    ``dropped`` is ``asked`` minus ``granted``. ``fault`` is empty unless the ceiling
+    itself failed, in which case the policy's tools were dispatched unchanged.
+    """
+
+    event_type: Literal["card.ceiling"] = "card.ceiling"
+    role: str
+    card_tools: list[str]
+    asked: list[str]
+    granted: list[str]
+    dropped: list[str]
+    fault: str = ""
+
+
+# ---------------------------------------------------------------------------
 # Discriminated union — manual, explicit, every type listed
 # ---------------------------------------------------------------------------
 
@@ -447,7 +468,8 @@ BonfireEventUnion = Annotated[
     | XPPenalty
     | XPRespawn
     | AxiomLoaded
-    | SecurityDenied,
+    | SecurityDenied
+    | CardCeilingApplied,
     Field(discriminator="event_type"),
 ]
 
@@ -487,4 +509,5 @@ EVENT_REGISTRY: dict[str, type[BonfireEvent]] = {
     "xp.respawn": XPRespawn,
     "axiom.loaded": AxiomLoaded,
     "security.denial": SecurityDenied,
+    "card.ceiling": CardCeilingApplied,
 }

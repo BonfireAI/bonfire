@@ -480,10 +480,17 @@ class TestAxiomEvents:
 
 
 class TestEventCount:
-    """29 concrete events after BON-338 added SecurityDenied."""
+    """30 concrete events: BON-338 added SecurityDenied, the card ceiling CardCeilingApplied."""
 
     def test_registry_has_28_events(self):
-        assert len(EVENT_REGISTRY) == 29
+        assert len(EVENT_REGISTRY) == 30, (
+            f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}; expected 30 with 'card.ceiling'"
+        )
+
+    def test_registry_maps_card_ceiling_to_its_class(self):
+        cls = EVENT_REGISTRY.get("card.ceiling")
+        assert cls is not None, "EVENT_REGISTRY has no 'card.ceiling' entry"
+        assert cls.__name__ == "CardCeilingApplied"
 
     def test_registry_keys_match_event_types(self):
         for key, cls in EVENT_REGISTRY.items():
@@ -512,6 +519,7 @@ class TestEventCount:
             "xp",
             "axiom",
             "security",
+            "card",
         }
 
     def test_category_counts(self):
@@ -529,16 +537,17 @@ class TestEventCount:
         assert counts["xp"] == 3
         assert counts["axiom"] == 1
         assert counts["security"] == 1
+        assert counts.get("card") == 1
 
 
 class TestEventUnion:
-    """BonfireEventUnion is a discriminated union over all 29 event types."""
+    """BonfireEventUnion is a discriminated union over all 30 event types."""
 
     def test_union_has_28_members(self):
         # BonfireEventUnion is Annotated[Union[...], Field(discriminator=...)]
         # Access the underlying union via __args__[0].__args__
         members = BonfireEventUnion.__args__[0].__args__
-        assert len(members) == 29
+        assert len(members) == 30
 
     def test_union_members_all_unique_event_types(self):
         members = BonfireEventUnion.__args__[0].__args__
@@ -546,7 +555,8 @@ class TestEventUnion:
         for m in members:
             instance = m(**_minimal_kwargs(m))
             types_seen.add(instance.event_type)
-        assert len(types_seen) == 29
+        assert len(types_seen) == 30
+        assert "card.ceiling" in types_seen
 
     def test_event_adapter_validates_python_dict(self):
         data = {
@@ -668,6 +678,19 @@ def _minimal_kwargs(cls: type[BonfireEvent]) -> dict:
             "tool_name": "Bash",
             "reason": "r",
             "pattern_id": "C1.1-rm-rf-non-temp",
+        }
+    except ImportError:
+        pass
+    try:
+        from bonfire.models.events import CardCeilingApplied as _CC  # type: ignore[import]
+
+        per_class[_CC] = {
+            "role": "knight",
+            "card_tools": ["Read"],
+            "asked": ["Bash", "Read"],
+            "granted": ["Read"],
+            "dropped": ["Bash"],
+            "fault": "",
         }
     except ImportError:
         pass

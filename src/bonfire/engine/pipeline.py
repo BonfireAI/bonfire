@@ -30,7 +30,9 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bonfire.agent.cards import ROLES, CardError, load_card
 from bonfire.dispatch.runner import execute_with_retry
+from bonfire.dispatch.tool_policy import _GENERIC_TO_GAMIFIED
 from bonfire.engine import factory
 from bonfire.engine.checkpoint import write_progress
 from bonfire.engine.context import ContextBuilder
@@ -39,6 +41,7 @@ from bonfire.engine.model_resolver import resolve_dispatch_model
 from bonfire.models.envelope import Envelope, ErrorDetail, TaskStatus, accumulate_artifacts
 from bonfire.models.events import (
     BonfireEvent,
+    CardCeilingApplied,
     PipelineCompleted,
     PipelineFailed,
     PipelineStarted,
@@ -495,6 +498,50 @@ class PipelineEngine:
 
         return None, total_cost
 
+    # -- Card ceiling ----------------------------------------------------------
+
+    async def _apply_card_ceiling(self, role: str, asked: list[str], session_id: str) -> list[str]:
+        """Cap a card role's tools at what its card names; emit ``card.ceiling``.
+
+        Roles with no card pass through silently. ``CardError`` propagates so the
+        caller can fail the stage; any other fault dispatches the policy's tools
+        and is recorded on the event.
+        """
+        normalized = role.strip().lower() if isinstance(role, str) else ""
+        card_role = normalized if normalized in ROLES else _GENERIC_TO_GAMIFIED.get(normalized)
+        if card_role not in ROLES:
+            return asked
+
+        card_tools: list[str] = []
+        granted = asked
+        fault = ""
+        try:
+            card = load_card(card_role)
+            if card.tools == "session":
+                card_tools = ["session"]
+            else:
+                card_tools = list(card.tools)
+                granted = [tool for tool in asked if tool in card_tools]
+        except CardError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the ceiling's own bug never blocks dispatch
+            fault = f"{type(exc).__name__}: {exc}"
+            granted = asked
+
+        await self._emit(
+            CardCeilingApplied(
+                session_id=session_id,
+                sequence=0,
+                role=card_role,
+                card_tools=card_tools,
+                asked=list(asked),
+                granted=list(granted),
+                dropped=[tool for tool in asked if tool not in granted],
+                fault=fault,
+            )
+        )
+        return granted
+
     # -- Stage execution with iteration --------------------------------------
 
     async def _execute_stage(
@@ -612,6 +659,27 @@ class PipelineEngine:
                     role_tools: list[str] = []
                 else:
                     role_tools = self._tool_policy.tools_for(spec.role)
+                    try:
+                        role_tools = await self._apply_card_ceiling(
+                            spec.role, role_tools, session_id
+                        )
+                    except CardError as exc:
+                        message = (
+                            f"{exc}: the card for role {spec.role!r} is broken; "
+                            "repair or restore that card file before running this stage"
+                        )
+                        await self._emit(
+                            StageFailed(
+                                session_id=session_id,
+                                sequence=0,
+                                stage_name=spec.name,
+                                agent_name=spec.agent_name,
+                                error_message=message,
+                            )
+                        )
+                        return envelope.with_error(
+                            ErrorDetail(error_type="config", message=message)
+                        )
                 options = DispatchOptions(
                     model=resolve_dispatch_model(
                         explicit_override=spec.model_override,

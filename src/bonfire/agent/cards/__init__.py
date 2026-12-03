@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BonfireAI
+
 """Agent cards: one file per agent, the prompt generated from it.
 
 A card is a YAML header between ``---`` lines, then the role text in Markdown. The

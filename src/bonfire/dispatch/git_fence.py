@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BonfireAI
+
 """Git fence: an agent's git or gh command passes only when the fence understands all of it.
 
 Tokenizes the segment the way a shell would, finds the git or gh verb, and allows only

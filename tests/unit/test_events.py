@@ -38,6 +38,7 @@ try:
         QualityBypassed,
         QualityFailed,
         QualityPassed,
+        SecurityDenied,
         SessionEnded,
         SessionStarted,
         StageCompleted,
@@ -49,6 +50,7 @@ try:
         XPRespawn,
         event_adapter,
     )
+    from tests.unit.test_card_events import CARD_EVENT_KWARGS
 except ImportError as _exc:  # pragma: no cover
     _IMPORT_ERROR: Exception | None = _exc
     EVENT_REGISTRY = None  # type: ignore[assignment]
@@ -58,10 +60,10 @@ except ImportError as _exc:  # pragma: no cover
     GitBranchCreated = GitCommitCreated = GitPRCreated = GitPRMerged = None  # type: ignore[assignment,misc]
     PipelineCompleted = PipelineFailed = PipelinePaused = PipelineStarted = None  # type: ignore[assignment,misc]
     QualityBypassed = QualityFailed = QualityPassed = None  # type: ignore[assignment,misc]
-    SessionEnded = SessionStarted = None  # type: ignore[assignment,misc]
+    SecurityDenied = SessionEnded = SessionStarted = None  # type: ignore[assignment,misc]
     StageCompleted = StageFailed = StageSkipped = StageStarted = None  # type: ignore[assignment,misc]
     XPAwarded = XPPenalty = XPRespawn = None  # type: ignore[assignment,misc]
-    event_adapter = None  # type: ignore[assignment]
+    event_adapter = CARD_EVENT_KWARGS = None  # type: ignore[assignment]
 else:
     _IMPORT_ERROR = None
 
@@ -480,10 +482,13 @@ class TestAxiomEvents:
 
 
 class TestEventCount:
-    """29 concrete events after BON-338 added SecurityDenied."""
+    """31 concrete events: BON-338 added SecurityDenied, the cards CardCeilingApplied and
+    HandsOnChecked."""
 
     def test_registry_has_28_events(self):
-        assert len(EVENT_REGISTRY) == 29
+        assert len(EVENT_REGISTRY) == 31, (
+            f"EVENT_REGISTRY holds {len(EVENT_REGISTRY)}; expected 31 with 'card.hands_on'"
+        )
 
     def test_registry_keys_match_event_types(self):
         for key, cls in EVENT_REGISTRY.items():
@@ -512,6 +517,7 @@ class TestEventCount:
             "xp",
             "axiom",
             "security",
+            "card",
         }
 
     def test_category_counts(self):
@@ -529,16 +535,17 @@ class TestEventCount:
         assert counts["xp"] == 3
         assert counts["axiom"] == 1
         assert counts["security"] == 1
+        assert counts.get("card") == 2
 
 
 class TestEventUnion:
-    """BonfireEventUnion is a discriminated union over all 29 event types."""
+    """BonfireEventUnion is a discriminated union over all 31 event types."""
 
     def test_union_has_28_members(self):
         # BonfireEventUnion is Annotated[Union[...], Field(discriminator=...)]
         # Access the underlying union via __args__[0].__args__
         members = BonfireEventUnion.__args__[0].__args__
-        assert len(members) == 29
+        assert len(members) == 31
 
     def test_union_members_all_unique_event_types(self):
         members = BonfireEventUnion.__args__[0].__args__
@@ -546,7 +553,9 @@ class TestEventUnion:
         for m in members:
             instance = m(**_minimal_kwargs(m))
             types_seen.add(instance.event_type)
-        assert len(types_seen) == 29
+        assert len(types_seen) == 31
+        assert "card.ceiling" in types_seen
+        assert "card.hands_on" in types_seen
 
     def test_event_adapter_validates_python_dict(self):
         data = {
@@ -658,18 +667,8 @@ def _minimal_kwargs(cls: type[BonfireEvent]) -> dict:
         XPAwarded: {"amount": 1, "reason": "r"},
         XPPenalty: {"amount": 1, "reason": "r"},
         XPRespawn: {"checkpoint": "c", "reason": "r"},
+        SecurityDenied: {"tool_name": "Bash", "reason": "r", "pattern_id": "C1.1-rm-rf-non-temp"},
+        **CARD_EVENT_KWARGS,
     }
-    # SecurityDenied — import lazily here so the registry can include it
-    # without every _minimal_kwargs caller needing the import at module load.
-    try:
-        from bonfire.models.events import SecurityDenied as _SD  # type: ignore[import]
-
-        per_class[_SD] = {
-            "tool_name": "Bash",
-            "reason": "r",
-            "pattern_id": "C1.1-rm-rf-non-temp",
-        }
-    except ImportError:
-        pass
     base.update(per_class.get(cls, {}))
     return base

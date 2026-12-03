@@ -128,7 +128,6 @@ class TestAllowDoesNotEmit:
             "ls -la",
             "pytest tests/",
             "rm -rf node_modules",
-            "git push --force-with-lease origin feat",
             "date",
             "pwd",
             "python script.py",
@@ -141,6 +140,17 @@ class TestAllowDoesNotEmit:
             f"Safe command {cmd!r} MUST NOT emit SecurityDenied — would flood bus."
         )
 
+    # Denied: never a force push, lease included.
+    @pytest.mark.asyncio
+    async def test_force_with_lease_denied_and_emits(self):
+        from bonfire.models.events import SecurityDenied
+
+        bus = _CollectingBus()
+        result = await _run_with_bus("git push --force-with-lease origin feat", bus)
+        assert result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny", result
+        denials = [e for e in bus.events if isinstance(e, SecurityDenied)]
+        assert [e.pattern_id for e in denials] == ["GF.4-push-force"]
+
     @pytest.mark.asyncio
     async def test_non_bash_tool_no_event(self):
         from bonfire.dispatch.security_hooks import SecurityHooksConfig, build_preexec_hook
@@ -152,7 +162,10 @@ class TestAllowDoesNotEmit:
             session_id="s",
             agent_name="a",  # type: ignore[arg-type]
         )
-        for tool in ("Read", "Grep", "Glob", "WebSearch", "WebFetch"):
+        # Read, Grep and Glob are not in this list: they are gated, and a
+        # containment denial is SUPPOSED to emit. Their allowed case is covered
+        # in test_security_hooks_read_containment.py.
+        for tool in ("WebSearch", "WebFetch", "Task", "TodoWrite"):
             await hook(
                 {
                     "hook_event_name": "PreToolUse",

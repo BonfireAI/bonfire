@@ -98,6 +98,7 @@ from bonfire.models.events import (
 )
 from bonfire.models.plan import GateContext, GateResult, StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
+from tests.unit._card_report_sections import _WARRIOR_SECTIONS
 
 # ---------------------------------------------------------------------------
 # Mocks
@@ -1582,7 +1583,7 @@ class _OptionsRecordingPipelineBackend:
     async def execute(self, envelope: Envelope, *, options: DispatchOptions) -> Envelope:
         self.calls.append(envelope)
         self.captured_options.append(options)
-        return envelope.with_result(f"{envelope.agent_name} done", cost_usd=0.01)
+        return envelope.with_result(f"{envelope.agent_name} done{_WARRIOR_SECTIONS}", cost_usd=0.01)
 
     async def health_check(self) -> bool:
         return True
@@ -1702,7 +1703,7 @@ class _EnvelopeAndOptionsRecordingPipelineBackend:
     async def execute(self, envelope: Envelope, *, options: DispatchOptions) -> Envelope:
         self.captured_envelopes.append(envelope)
         self.captured_options.append(options)
-        return envelope.with_result(f"{envelope.agent_name} done", cost_usd=0.01)
+        return envelope.with_result(f"{envelope.agent_name} done{_WARRIOR_SECTIONS}", cost_usd=0.01)
 
     async def health_check(self) -> bool:
         return True

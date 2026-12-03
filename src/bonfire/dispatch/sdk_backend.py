@@ -22,6 +22,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from bonfire.dispatch.artifacts import artifacts_from_tool_uses
+from bonfire.dispatch.axioms import (
+    DISPATCHABLE_ROLES,
+    compose_system_prompt,
+)
+from bonfire.dispatch.dispatch_rules import (
+    apply_dispatch_rules,
+    load_dispatch_rules,
+)
+from bonfire.dispatch.rules_pin import RulesPin, pin_rules, verify_pin
 from bonfire.dispatch.security_hooks import _build_security_hooks_dict
 from bonfire.models.envelope import Envelope, ErrorDetail
 
@@ -50,6 +59,9 @@ except ImportError:
     HookMatcher = None  # type: ignore[assignment,misc]
 
 logger = logging.getLogger(__name__)
+# The rules seam reports on the logger of the module that owns it, so the
+# backend's own warnings stay countable by the release's rate-limit tests.
+_rules_logger = logging.getLogger("bonfire.dispatch.dispatch_rules")
 
 # A logged-in CLI attaches the user's claude.ai account connectors; no grant declares them.
 _AGENT_ENV: dict[str, str] = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
@@ -215,6 +227,85 @@ async def _closing_stream[T](stream: AsyncIterator[T]) -> AsyncIterator[AsyncIte
             await stream.aclose()
 
 
+#: Environment variable naming the dispatch rules file. A caller that wants a
+#: bounded dispatch sets it; a caller that does not gets today's behaviour and a
+#: warning. It is an env var rather than a DispatchOptions field because this is
+#: a bootstrap: the boundary has to exist before the machinery that would carry
+#: it through every call site can be trusted to do so.
+DISPATCH_RULES_ENV = "BONFIRE_DISPATCH_RULES"
+
+
+def _apply_rules_from_env(
+    option_kwargs: dict[str, Any], pin: RulesPin | None = None
+) -> dict[str, Any]:
+    """Apply the canon rules named by :data:`DISPATCH_RULES_ENV`, if set.
+
+    With a *pin*, the pinned rules are applied after the pin is verified; without
+    one the file is read now.
+
+    Raises:
+        DispatchRulesError: If the variable names a file that is absent or
+            unparseable, or the pin no longer matches. A named-but-broken rules
+            file is a caller who intended a boundary and did not get one, and
+            dispatching anyway would hide that. An UNSET variable with no pin is
+            a different case and passes through.
+    """
+    path = os.environ.get(DISPATCH_RULES_ENV)
+    if pin is not None:
+        verify_pin(pin, path)
+        rules = pin.rules
+    elif not path:
+        _rules_logger.warning(
+            "%s is unset: this dispatch carries no canon rules, no sandbox and "
+            "no disallowed tools. Set it to a DISPATCH-RULES.json to bound it.",
+            DISPATCH_RULES_ENV,
+        )
+        return option_kwargs
+    else:
+        rules = load_dispatch_rules(path)
+    merged = apply_dispatch_rules(option_kwargs, rules)
+    _rules_logger.info(
+        "dispatch rules applied from %s: %d disallowed tool rule(s), sandbox=%s",
+        path,
+        len(merged.get("disallowed_tools") or []),
+        (merged.get("sandbox") or {}).get("enabled"),
+    )
+    return merged
+
+
+def _system_prompt_for_role(role: str) -> tuple[str | None, dict[str, Any]]:
+    """Compose the axioms plus identity block for *role*, or None.
+
+    Returns ``(None, provenance)`` for an empty or unknown role rather than
+    raising, because every existing caller of this backend passes no role and
+    must keep working unchanged. A stage that gets no system prompt is the
+    behaviour that shipped before the axioms, and it is logged rather than
+    silent so the absence is visible in a run.
+    """
+    if not role or role not in DISPATCHABLE_ROLES:
+        if role:
+            logger.warning(
+                "role %r is not dispatchable, so this stage runs with no axioms "
+                "and no identity block",
+                role,
+            )
+        return None, {"role": role, "role_block_found": False}
+    prompt, provenance = compose_system_prompt(role)
+    if not provenance["role_block_found"]:
+        logger.warning(
+            "role %r (%s) has no identity block; running on axioms alone",
+            role,
+            provenance["generic_role"],
+        )
+    logger.info(
+        "system prompt composed for %r: %d chars, axioms %s",
+        role,
+        provenance["system_prompt_chars"],
+        provenance["axioms_sha256"][:16],
+    )
+    return prompt, provenance
+
+
 class ClaudeSDKBackend:
     """Backend that dispatches work through the Claude Agent SDK.
 
@@ -230,6 +321,7 @@ class ClaudeSDKBackend:
     ) -> None:
         self._compiler = compiler
         self._bus = bus
+        self._rules_pin: RulesPin | None = None
 
     async def execute(
         self,
@@ -253,6 +345,38 @@ class ClaudeSDKBackend:
                 )
             )
 
+    def _agent_options(self, envelope: Envelope, options: DispatchOptions) -> Any:
+        """Build the SDK options; the canon rules are applied last, so nothing loosens them."""
+        thinking_config, effort_level = _map_thinking(options.thinking_depth)
+        # The stderr callback captures CLI diagnostics on crash.
+        system_prompt, _prompt_provenance = _system_prompt_for_role(options.role)
+        cwd = options.cwd or None
+        option_kwargs: dict[str, Any] = {
+            "system_prompt": system_prompt,
+            "model": options.model,
+            "max_turns": options.max_turns,
+            "max_budget_usd": options.max_budget_usd,
+            "cwd": cwd,
+            "permission_mode": options.permission_mode,
+            "tools": _builtin_tools(options.tools),
+            "allowed_tools": options.tools,
+            "hooks": _build_security_hooks_dict(
+                options.security_hooks,
+                bus=self._bus,
+                envelope=envelope,
+                project_root=cwd,
+            ),
+            "setting_sources": _resolve_setting_sources(options.cwd),
+            "thinking": thinking_config,
+            "effort": effort_level,
+            "env": {**_AGENT_ENV},
+            "stderr": lambda line: logger.warning("[CLI stderr] %s", line),
+        }
+        path = os.environ.get(DISPATCH_RULES_ENV)
+        if self._rules_pin is None and path:
+            self._rules_pin = pin_rules(path)
+        return ClaudeAgentOptions(**_apply_rules_from_env(option_kwargs, self._rules_pin))
+
     async def _do_execute(  # noqa: C901
         self,
         envelope: Envelope,
@@ -261,29 +385,7 @@ class ClaudeSDKBackend:
         on_stream: Callable[[str], None] | None = None,
     ) -> Envelope:
         """Internal execution — may raise; caller catches."""
-        # Map thinking depth
-        thinking_config, effort_level = _map_thinking(options.thinking_depth)
-
-        # Build SDK options — stderr callback captures CLI diagnostics on crash
-        agent_options = ClaudeAgentOptions(
-            model=options.model,
-            max_turns=options.max_turns,
-            max_budget_usd=options.max_budget_usd,
-            cwd=options.cwd or None,
-            permission_mode=options.permission_mode,
-            tools=_builtin_tools(options.tools),
-            allowed_tools=options.tools,
-            hooks=_build_security_hooks_dict(
-                options.security_hooks,
-                bus=self._bus,
-                envelope=envelope,
-            ),
-            setting_sources=_resolve_setting_sources(options.cwd),
-            thinking=thinking_config,
-            effort=effort_level,
-            env={**_AGENT_ENV},
-            stderr=lambda line: logger.warning("[CLI stderr] %s", line),
-        )
+        agent_options = self._agent_options(envelope, options)
 
         # query() is an async generator — iterate, do NOT await.
         # _closing_stream() closes it on early return (e.g. rate limit), by capability.

@@ -142,7 +142,7 @@ class UnconfiguredGitHubClient:
     Every attribute access returns a coroutine function that raises. The
     alternative — substituting ``MockGitHubClient`` — would let a pipeline
     report that it opened and merged a pull request that never existed, which
-    is precisely the failure mode this lane is here to remove. Refusing
+    is precisely the failure mode this change is here to remove. Refusing
     loudly at the call site keeps the handler's own error path (a ``FAILED``
     envelope naming the cause) intact.
     """
@@ -170,6 +170,8 @@ def build_default_gates(
     *,
     budget_usd: float | None = None,
     project_root: Path | None = None,
+    suite_root: Path | None = None,
+    suite_command: tuple[str, ...] = (),
 ) -> dict[str, QualityGate]:
     """Return the built-in gate registry, keyed by the name plans use.
 
@@ -185,8 +187,28 @@ def build_default_gates(
     permissive gates — it produces gates that raise
     ``GateStateUnavailableError`` when evaluated, because a gate with no way
     to see the tests must fail loudly rather than wave the run through.
+
+    ``suite_root`` and ``suite_command`` aim that probe somewhere other than
+    the repository root under Bonfire's own interpreter. Both default to the
+    shipped behaviour, so a caller that passes neither gets exactly what it
+    got before.
+
+    They exist because the defaults are wrong for a monorepo whose apps each
+    carry their own virtual environment. Measured on such a tree:
+    the repository root collects an unrelated template directory, and
+    Bonfire's interpreter cannot import the app's own dependencies, so pytest
+    exits 2 on a collection crash. Exit 2 is not a red — ``RedPhaseGate`` and
+    ``VerificationGate`` both refuse to read it as either verdict — so all
+    three suite-backed gates stop being able to OBSERVE rather than merely
+    failing. A gate that cannot pass reports a verdict; a gate that cannot
+    observe halts the run.
     """
-    probe = PytestSuiteProbe(project_root=project_root) if project_root is not None else None
+    probe_root = suite_root if suite_root is not None else project_root
+    probe = (
+        PytestSuiteProbe(project_root=probe_root, command=suite_command)
+        if probe_root is not None
+        else None
+    )
     registry: dict[str, QualityGate] = {
         "completion": _gates.CompletionGate(),
         "test_pass": _gates.TestPassGate(probe),
@@ -334,6 +356,8 @@ def build_default_engine(
     plan: WorkflowPlan,
     *,
     project_root: Path | None = None,
+    suite_root: Path | None = None,
+    suite_command: tuple[str, ...] = (),
 ) -> PipelineEngine:
     """Build the engine a real ``bonfire run`` executes, fully wired.
 
@@ -345,11 +369,19 @@ def build_default_engine(
             and to size the cost gate against the plan's budget.
         project_root: Override for the detected repository root. Tests pass
             this; the CLI does not.
+        suite_root: Where the suite-backed gates run pytest, when that is not
+            the repository root. A monorepo whose apps each own a virtual
+            environment needs this; a single-package repository does not.
+        suite_command: The argv those gates run, when Bonfire's own
+            interpreter is not the one that can import the app's
+            dependencies. Both default to the shipped behaviour, so a caller
+            that passes neither is unaffected.
 
     Raises:
         PipelineWiringError: If *plan* names an unregistered handler or gate.
     """
     from bonfire.cost.consumer import CostLedgerConsumer
+    from bonfire.dispatch.card_ceiling import wrap_backend
     from bonfire.dispatch.sdk_backend import ClaudeSDKBackend
     from bonfire.dispatch.tool_policy import DefaultToolPolicy
     from bonfire.engine.factory import load_settings_or_default
@@ -375,7 +407,9 @@ def build_default_engine(
     # stage groups. The tracker watches every dispatch and emits the 80% warning
     # that the halt cannot give, in time for the operator to still act on it.
     CostTracker(budget_usd=plan.budget_usd, bus=bus).register(bus)
-    backend = ClaudeSDKBackend(bus=bus)
+    # One wrapped backend for the engine and every handler: the card ceiling is applied
+    # where every dispatch passes, so no handler can reach an uncapped backend.
+    backend = wrap_backend(ClaudeSDKBackend(bus=bus), bus=bus)
 
     handlers = build_default_handlers(
         project_root=root,
@@ -384,7 +418,12 @@ def build_default_engine(
         config=settings.bonfire,
         settings=settings,
     )
-    gate_registry = build_default_gates(budget_usd=plan.budget_usd, project_root=root)
+    gate_registry = build_default_gates(
+        budget_usd=plan.budget_usd,
+        project_root=root,
+        suite_root=suite_root,
+        suite_command=suite_command,
+    )
     validate_plan_wiring(plan, handlers=handlers, gates=gate_registry)
 
     tool_policy: ToolPolicy = DefaultToolPolicy()

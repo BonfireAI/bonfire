@@ -28,14 +28,15 @@ from graphlib import TopologicalSorter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
 from bonfire.engine.checkpoint import write_progress
 from bonfire.engine.context import ContextBuilder
 from bonfire.engine.gates import UnknownGateError
+from bonfire.engine.hands_on import check_hands_on
 from bonfire.engine.model_resolver import resolve_dispatch_model
+from bonfire.engine.pipeline_result import PipelineResult
 from bonfire.models.envelope import Envelope, ErrorDetail, TaskStatus, accumulate_artifacts
 from bonfire.models.events import (
     BonfireEvent,
@@ -58,26 +59,6 @@ if TYPE_CHECKING:
     from bonfire.events.bus import EventBus
     from bonfire.models.config import BonfireSettings, PipelineConfig
     from bonfire.protocols import AgentBackend, QualityGate, StageHandler
-
-
-# ---------------------------------------------------------------------------
-# PipelineResult -- frozen Pydantic model
-# ---------------------------------------------------------------------------
-
-
-class PipelineResult(BaseModel):
-    """Immutable result of a full pipeline run."""
-
-    model_config = ConfigDict(frozen=True)
-
-    success: bool
-    session_id: str
-    stages: dict[str, Envelope] = Field(default_factory=dict)
-    total_cost_usd: float = 0.0
-    duration_seconds: float = 0.0
-    error: str = ""
-    failed_stage: str = ""
-    gate_failure: GateResult | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +93,7 @@ class PipelineEngine:
         settings: BonfireSettings | None = None,
         checkpoint_sink: CheckpointSink | None = None,
     ) -> None:
-        self._backend = backend
+        self._backend = wrap_backend(backend, bus=bus)
         self._bus = bus
         self._config = config
         self._handlers = handlers or {}
@@ -157,7 +138,7 @@ class PipelineEngine:
             return await self._run_inner(plan, sid, stages_seen, start, initial_envelope)
         except Exception as exc:  # noqa: BLE001
             duration = time.monotonic() - start
-            error_msg = str(exc)
+            error_msg = f"{type(exc).__name__}: {exc}"
             # Best-effort total_cost reconstruction from whatever stages
             # the inner loop managed to populate before the exception
             # fired. ``sum(env.cost_usd for env in stages_seen.values())``
@@ -608,10 +589,12 @@ class PipelineEngine:
                 # Pipeline iteration IS the only pipeline-layer retry, so we
                 # pin max_retries=0; the runner handles per-attempt behavior
                 # and emits Dispatch* events.
-                if self._tool_policy is None or not spec.role:
-                    role_tools: list[str] = []
-                else:
-                    role_tools = self._tool_policy.tools_for(spec.role)
+                # The card ceiling is applied at the backend, where every dispatch passes.
+                role_tools: list[str] = (
+                    []
+                    if self._tool_policy is None or not spec.role
+                    else self._tool_policy.tools_for(spec.role)
+                )
                 options = DispatchOptions(
                     model=resolve_dispatch_model(
                         explicit_override=spec.model_override,
@@ -634,6 +617,16 @@ class PipelineEngine:
                     event_bus=self._bus,
                 )
                 result_env = dispatch_result.envelope
+                result_env = await check_hands_on(
+                    self._emit,
+                    self._backend,
+                    self._bus,
+                    spec,
+                    session_id,
+                    envelope,
+                    options,
+                    result_env,
+                )
 
             last_envelope = result_env
             cumulative_iteration_cost += result_env.cost_usd

@@ -258,15 +258,14 @@ class TestSecurityDeniedUnionMembership:
 
 
 class TestEventCountDelta:
-    """BEFORE BON-338: 28 events registered. AFTER: 29."""
+    """BEFORE BON-338: 28 events registered. AFTER: 29.
 
-    def test_registry_has_29_entries(self):
-        assert len(EVENT_REGISTRY) == 29, (
-            f"Expected 29 registered events (28 base + SecurityDenied), got {len(EVENT_REGISTRY)}."
-        )
+    Events added after BON-338 are named in ``_ADDED_LATER``; the registry's exact
+    total is pinned once, in ``test_events.py``, so a later event does not break here.
+    """
 
-    def test_security_denial_is_only_new_entry(self):
-        expected_preexisting = {
+    _PREEXISTING = frozenset(
+        {
             "pipeline.started",
             "pipeline.completed",
             "pipeline.failed",
@@ -296,10 +295,30 @@ class TestEventCountDelta:
             "xp.respawn",
             "axiom.loaded",
         }
+    )
+    _ADDED_LATER = frozenset({"card.ceiling", "card.hands_on"})
+
+    def test_registry_has_29_entries(self):
+        assert len(self._PREEXISTING) == 28, "the pre-BON-338 literal must list 28 events"
+        keys = set(EVENT_REGISTRY.keys())
+        bon_338 = keys & (self._PREEXISTING | {"security.denial"})
+        assert len(bon_338) == 29, (
+            f"Expected 29 events from 28 base + SecurityDenied, found {len(bon_338)}."
+        )
+        missing_later = self._ADDED_LATER - keys
+        assert not missing_later, f"events named as added later are absent: {missing_later}"
+
+    def test_security_denial_is_only_new_entry(self):
+        expected_preexisting = self._PREEXISTING
         assert expected_preexisting.issubset(set(EVENT_REGISTRY.keys())), (
             "BON-338 must not remove existing registry entries."
         )
         new_keys = set(EVENT_REGISTRY.keys()) - expected_preexisting
-        assert new_keys == {"security.denial"}, (
-            f"BON-338 must add only 'security.denial'; added {new_keys}"
+        assert "security.denial" in new_keys, "BON-338 must add 'security.denial'"
+        security_keys = {k for k in new_keys if k.startswith("security.")}
+        assert security_keys == {"security.denial"}, (
+            f"BON-338 must add only 'security.denial' to security; found {security_keys}"
+        )
+        assert self._ADDED_LATER <= new_keys, (
+            f"later additions {set(self._ADDED_LATER)} must sit beside it; added {new_keys}"
         )

@@ -480,7 +480,7 @@ class TestAxiomEvents:
 
 
 class TestEventCount:
-    """32 concrete events: BON-338 added SecurityDenied, the cards CardCeilingApplied and
+    """32 concrete events: the security hooks added SecurityDenied, the cards CardCeilingApplied and
     HandsOnChecked, the correction stage CorrectionPathsChecked."""
 
     def test_registry_has_28_events(self):

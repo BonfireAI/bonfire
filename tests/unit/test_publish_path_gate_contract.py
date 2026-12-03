@@ -38,6 +38,7 @@ from typing import Any
 
 import pytest
 
+from bonfire.events.bus import EventBus
 from bonfire.git.workflow import GitWorkflow
 from bonfire.handlers.bard import BardHandler
 from bonfire.models.envelope import Artifact, Envelope, TaskStatus
@@ -98,7 +99,12 @@ class _RecordingGitHub:
 
 
 async def _publish(repo: Path, github: Any) -> Envelope:
-    handler = BardHandler(git_workflow=GitWorkflow(repo), github_client=github, base_branch="main")
+    handler = BardHandler(
+        git_workflow=GitWorkflow(repo),
+        github_client=github,
+        base_branch="main",
+        event_bus=EventBus(),
+    )
     return await handler.handle(
         StageSpec(name="bard", agent_name="bard", role="publisher", handler_name="bard"),
         Envelope(
@@ -140,6 +146,7 @@ class TestTheBranchThatLandsOnDisk:
             git_workflow=_WatchingWorkflow(repo),
             github_client=_RecordingGitHub(),
             base_branch="main",
+            event_bus=EventBus(),
         )
         await handler.handle(
             StageSpec(name="bard", agent_name="bard", role="publisher", handler_name="bard"),
@@ -176,6 +183,7 @@ class TestTheBranchThatLandsOnDisk:
             git_workflow=GitWorkflow(repo),
             github_client=_RecordingGitHub(),
             base_branch="main",
+            event_bus=EventBus(),
         )
         await handler.handle(
             StageSpec(name="bard", agent_name="bard", role="publisher", handler_name="bard"),

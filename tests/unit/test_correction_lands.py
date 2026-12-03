@@ -335,6 +335,25 @@ async def test_c13_a_red_rerun_escalates_as_rerun_red(
     assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "rerun_red"
 
 
+# R3, a green rerun still hands the path on, is test_c1 above.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("runner", "reason"), [(_Runner(returncode=1), "rerun_red"), (None, "no_rerun")]
+)
+async def test_r1_r2_an_unconfirmed_correction_does_not_reach_bard(
+    correction_repo: Path, knight_edits: Any, runner: _Runner | None, reason: str
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE)
+    result, _ = await _handle(knight, runner, correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == reason
+    assert _TEST_FILE not in [a.name for a in result.artifacts], (
+        f"the rerun did not confirm the correction ({reason}); bard must not commit it"
+    )
+
+
 @pytest.mark.asyncio
 async def test_c14_a_plain_folder_is_unobservable(tmp_path: Path, knight_edits: Any) -> None:
     from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON

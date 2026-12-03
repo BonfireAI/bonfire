@@ -6,7 +6,9 @@ to emit, after the post commit diff check passes and before the push.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -132,3 +134,96 @@ def test_c8_the_composition_gives_bard_the_bus(tmp_path: Path) -> None:
     assert getattr(handlers["bard"], "_event_bus", None) is bus, (
         "build_default_handlers must pass event_bus=bus to BardHandler"
     )
+
+
+# A commit never lands without a log entry: R4 to R7.
+
+
+def test_r4_bard_without_a_bus_is_refused() -> None:
+    from bonfire.handlers.bard import BardHandler
+
+    with pytest.raises(TypeError):
+        BardHandler(
+            git_workflow=_FakeGitWorkflow([], commit_sha=_COMMIT_SHA), github_client=_FakeGitHub()
+        )
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(("git", *args), cwd=repo, check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+@pytest.mark.asyncio
+async def test_r5_a_commit_whose_sha_cannot_be_read_raises_commit_unreadable(
+    correction_repo: Path, knight_edits: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import bonfire.git.workflow as workflow
+    from bonfire.git.workflow import CommitUnreadableError
+
+    assert issubclass(CommitUnreadableError, RuntimeError)
+    # GitWorkflow.commit passes no identity, so the repository carries its own.
+    _git(correction_repo, "config", "user.name", "bonfire-test")
+    _git(correction_repo, "config", "user.email", "test@example.invalid")
+    _git(correction_repo, "config", "commit.gpgsign", "false")
+    head = _git(correction_repo, "rev-parse", "HEAD")
+    knight_edits(correction_repo, "tests/test_mod.py")
+
+    real = workflow._run_git
+
+    async def rev_parse_fails(repo_path: Path, *args: str, **kwargs: Any) -> str:
+        if args and args[0] == "rev-parse":
+            raise RuntimeError("git rev-parse failed (exit 128)")
+        return await real(repo_path, *args, **kwargs)
+
+    monkeypatch.setattr(workflow, "_run_git", rev_parse_fails)
+
+    with pytest.raises(CommitUnreadableError):
+        await workflow.GitWorkflow(correction_repo).commit("land it", paths=["tests/test_mod.py"])
+    assert _git(correction_repo, "rev-parse", "HEAD") != head, "the commit itself must land"
+
+
+@pytest.mark.asyncio
+async def test_r6_an_unreadable_commit_is_still_logged_and_not_pushed() -> None:
+    from bonfire.git.workflow import CommitUnreadableError
+
+    class _UnreadableCommit(_FakeGitWorkflow):
+        async def commit(self, message: str, *, paths: list[str] | None = None) -> str:
+            self.log.append("commit")
+            raise CommitUnreadableError("git rev-parse failed (exit 128)")
+
+    log: list[Any] = []
+    envelope = _envelope()
+    result = await _bard(_UnreadableCommit(log, commit_sha=_COMMIT_SHA), _Bus(log)).handle(
+        _stage(), envelope, {}
+    )
+
+    events = _commit_events(log)
+    assert len(events) == 1, f"a landed commit must be logged once, got {len(events)} events"
+    assert (events[0].sha, events[0].message) == ("unknown", envelope.task)
+    assert result.status == TaskStatus.FAILED
+    assert result.error is not None
+    assert result.error.error_type == "CommitUnreadableError"
+    assert "push" not in log
+
+
+@pytest.mark.asyncio
+async def test_r7_a_cancel_after_the_commit_keeps_its_log_entry() -> None:
+    class _PushHangs(_FakeGitWorkflow):
+        async def push(self, *, remote: str = "origin", branch: str | None = None) -> None:
+            self.log.append("push")
+            await asyncio.Event().wait()
+
+    log: list[Any] = []
+    task = asyncio.create_task(
+        _bard(_PushHangs(log, commit_sha=_COMMIT_SHA), _Bus(log)).handle(_stage(), _envelope(), {})
+    )
+    for _ in range(1000):
+        if "push" in log:
+            break
+        await asyncio.sleep(0)
+    assert "push" in log, "the handle never reached the push"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(_commit_events(log)) == 1

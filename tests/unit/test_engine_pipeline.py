@@ -1572,6 +1572,10 @@ class TestInitialEnvelope:
 # behavior under test.
 
 
+# The warrior card's hand-on sections, so a checked card accepts the first report.
+_WARRIOR_SECTIONS = "\n\n## changes\n\n## tests_status\n\n## next\n"
+
+
 class _OptionsRecordingPipelineBackend:
     """Captures DispatchOptions across pipeline-mode dispatches."""
 
@@ -1582,7 +1586,7 @@ class _OptionsRecordingPipelineBackend:
     async def execute(self, envelope: Envelope, *, options: DispatchOptions) -> Envelope:
         self.calls.append(envelope)
         self.captured_options.append(options)
-        return envelope.with_result(f"{envelope.agent_name} done", cost_usd=0.01)
+        return envelope.with_result(f"{envelope.agent_name} done{_WARRIOR_SECTIONS}", cost_usd=0.01)
 
     async def health_check(self) -> bool:
         return True
@@ -1702,7 +1706,7 @@ class _EnvelopeAndOptionsRecordingPipelineBackend:
     async def execute(self, envelope: Envelope, *, options: DispatchOptions) -> Envelope:
         self.captured_envelopes.append(envelope)
         self.captured_options.append(options)
-        return envelope.with_result(f"{envelope.agent_name} done", cost_usd=0.01)
+        return envelope.with_result(f"{envelope.agent_name} done{_WARRIOR_SECTIONS}", cost_usd=0.01)
 
     async def health_check(self) -> bool:
         return True

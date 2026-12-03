@@ -110,7 +110,8 @@ class TestArtifactsReachTheHandler:
     async def test_artifacts_from_every_upstream_stage_accumulate(self) -> None:
         handler = _RecordingHandler()
         await _engine(_WritingBackend(), handler).run(
-            _plan("scout", "build", "verify", "publish", handler_on="publish")
+            # "plan" has no card, so no hand-on send back adds a dispatch or an artifact.
+            _plan("plan", "build", "verify", "publish", handler_on="publish")
         )
 
         assert handler.seen is not None

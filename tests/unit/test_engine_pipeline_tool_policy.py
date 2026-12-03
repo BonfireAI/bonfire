@@ -43,6 +43,15 @@ from bonfire.protocols import DispatchOptions
 # ---------------------------------------------------------------------------
 
 
+# Every section of every card, so a checked card of any role accepts the first report.
+_EVERY_CARD_SECTION = (
+    "\n\n## changes\n\n## tests_status\n\n## findings\n\n## open_questions"
+    "\n\n## contract\n\n## tests_added\n\n## summary_line\n\n## resolved"
+    "\n\n## knowledge\n\n## asked\n\n## built\n\n## proven\n\n## open"
+    "\n\n## message\n\n## handoff\n\n## next\n"
+)
+
+
 class _MockBackend:
     """Default-OK backend with full call capture."""
 
@@ -56,7 +65,9 @@ class _MockBackend:
             return envelope.with_error(
                 ErrorDetail(error_type="agent", message=f"{envelope.agent_name} failed")
             )
-        return envelope.with_result(f"{envelope.agent_name} done", cost_usd=0.01)
+        return envelope.with_result(
+            f"{envelope.agent_name} done{_EVERY_CARD_SECTION}", cost_usd=0.01
+        )
 
     async def health_check(self) -> bool:
         return True

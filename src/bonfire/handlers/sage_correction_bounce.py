@@ -35,19 +35,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import fnmatch
-import hashlib
 import logging
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bonfire.agent.cards import load_card
 from bonfire.agent.roles import AgentRole
 from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.handler_runner import run_handler_dispatch
+from bonfire.git.tree_snapshot import changed_paths, matches_any, snapshot_tree
 from bonfire.handlers.sage_dispatch_options import (
     SAGE_CORRECTION_ALLOWED_TOOLS,
     SageCorrectionDispatchOptions,
@@ -68,6 +66,8 @@ from bonfire.models.envelope import (
 from bonfire.models.events import CorrectionPathsChecked
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from bonfire.models.envelope import Envelope
     from bonfire.models.plan import StageSpec
 
@@ -222,62 +222,6 @@ def _warrior_reports_green(prior_results: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------------------
 # Tree observation (the stage watches its own tree; it never trusts a report)
 # ---------------------------------------------------------------------------
-
-
-def _git_output(repo: Path, *args: str) -> bytes | None:
-    """Run ``git`` in ``repo`` with tuple args; ``None`` on any failure."""
-    try:
-        done = subprocess.run(  # noqa: S603 -- tuple args, no shell
-            ("git", *args), cwd=repo, capture_output=True, check=True, timeout=60
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout
-
-
-def _snapshot_tree(repo: Path) -> dict[str, str | None] | None:
-    """Map every path ``git status`` lists to a content hash (``None`` if absent).
-
-    Paths are posix and relative to the repository root. Returns ``None``
-    when ``repo`` is not a git repository or git fails: the tree cannot be
-    observed.
-    """
-    top = _git_output(repo, "rev-parse", "--show-toplevel")
-    status = _git_output(repo, "status", "--porcelain", "-z", "--untracked-files=all")
-    if top is None or status is None:
-        return None
-    root = Path(top.decode(errors="surrogateescape").strip())
-    snapshot: dict[str, str | None] = {}
-    entries = iter(status.decode(errors="surrogateescape").split("\0"))
-    for entry in entries:
-        if len(entry) < 4:
-            continue
-        rel = entry[3:]
-        if entry[0] in "RC" or entry[1] in "RC":
-            next(entries, None)  # a rename or copy is followed by its origin path
-        try:
-            snapshot[rel] = hashlib.sha256((root / rel).read_bytes()).hexdigest()
-        except OSError:
-            snapshot[rel] = None
-    return snapshot
-
-
-def _glob_match(pattern: tuple[str, ...], parts: tuple[str, ...]) -> bool:
-    """Match path segments against glob segments; ``**`` spans zero or more folders."""
-    if not pattern:
-        return not parts
-    head, rest = pattern[0], pattern[1:]
-    if head == "**":
-        if not rest:
-            return bool(parts)
-        return any(_glob_match(rest, parts[i:]) for i in range(len(parts) + 1))
-    return bool(parts) and fnmatch.fnmatchcase(parts[0], head) and _glob_match(rest, parts[1:])
-
-
-def _matches_any(path: str, patterns: tuple[str, ...]) -> bool:
-    """True iff the posix ``path`` matches one of the card's ``writes.only`` globs."""
-    parts = tuple(path.split("/"))
-    return any(_glob_match(tuple(p.split("/")), parts) for p in patterns)
 
 
 def _unobservable(cycles: int, cost_usd: float = 0.0) -> _CorrectionCycleOutcome:
@@ -604,7 +548,7 @@ class SageCorrectionBounceHandler:
         if self._repo_path is None:
             return _unobservable(cycles_out)
         repo = self._repo_path
-        before = await asyncio.to_thread(_snapshot_tree, repo)
+        before = await snapshot_tree(repo)
         if before is None:
             return _unobservable(cycles_out)
 
@@ -649,38 +593,11 @@ class SageCorrectionBounceHandler:
         # Step 2: find what the knight changed, from the tree itself, and hold
         # it to the knight card's write patterns. The stage commits nothing:
         # bard stages the paths handed on and makes the one commit.
-        async def announce(verdict: str, handed_on: list[str], stray: list[str]) -> None:
-            if self._event_bus is not None:
-                await self._event_bus.emit(
-                    CorrectionPathsChecked(
-                        session_id=envelope.envelope_id,
-                        sequence=0,
-                        stage_name=stage.name,
-                        verdict=verdict,
-                        handed_on=handed_on,
-                        stray=stray,
-                    )
-                )
-
-        after = await asyncio.to_thread(_snapshot_tree, repo)
-        if after is None:
-            await announce(_REASON_TREE_UNOBSERVABLE, [], [])
-            return _unobservable(cycles_out, backend_cost)
-        # A path listed before and absent after was restored to its committed
-        # content: git no longer lists it, but it changed all the same.
-        changed = sorted(
-            {p for p, digest in after.items() if p not in before or before[p] != digest}
-            | (before.keys() - after.keys())
+        verdict_name, handed_on, stray = await self._check_paths(
+            repo=repo, before=before, envelope=envelope, stage=stage
         )
-        patterns = load_card("knight").writes.only
-        stray = [path for path in changed if not _matches_any(path, patterns)]
-        if not changed:
-            verdict_name, handed_on = _PATHS_NO_CORRECTION, []
-        elif stray:
-            verdict_name, handed_on = _PATHS_STRAY, []
-        else:
-            verdict_name, handed_on = _PATHS_HANDED_ON, changed
-        await announce(verdict_name, handed_on, stray)
+        if verdict_name == _REASON_TREE_UNOBSERVABLE:
+            return _unobservable(cycles_out, backend_cost)
         if verdict_name != _PATHS_HANDED_ON:
             return _CorrectionCycleOutcome(
                 status=TaskStatus.COMPLETED,
@@ -743,6 +660,49 @@ class SageCorrectionBounceHandler:
             handed_on=tuple(handed_on),
             cost_usd=backend_cost,
         )
+
+    async def _check_paths(
+        self,
+        *,
+        repo: Path,
+        before: dict[str, str | None],
+        envelope: Envelope,
+        stage: StageSpec,
+    ) -> tuple[str, list[str], list[str]]:
+        """Snapshot again, compare, apply the wall, and announce the result.
+
+        Returns ``(verdict, handed_on, stray)``; the verdict is one of the
+        ``_PATHS_*`` outcomes or ``tree_unobservable`` when the second
+        snapshot fails. The wall patterns are the knight card's
+        ``writes.only``, read here and never copied.
+        """
+        handed_on: list[str] = []
+        stray: list[str] = []
+        after = await snapshot_tree(repo)
+        if after is None:
+            verdict = _REASON_TREE_UNOBSERVABLE
+        else:
+            changed = changed_paths(before, after)
+            patterns = load_card("knight").writes.only
+            stray = [path for path in changed if not matches_any(path, patterns)]
+            if not changed:
+                verdict = _PATHS_NO_CORRECTION
+            elif stray:
+                verdict = _PATHS_STRAY
+            else:
+                verdict, handed_on = _PATHS_HANDED_ON, changed
+        if self._event_bus is not None:
+            await self._event_bus.emit(
+                CorrectionPathsChecked(
+                    session_id=envelope.envelope_id,
+                    sequence=0,
+                    stage_name=stage.name,
+                    verdict=verdict,
+                    handed_on=handed_on,
+                    stray=stray,
+                )
+            )
+        return verdict, handed_on, stray
 
     # -- backend / runner adapters ----------------------------------------
 

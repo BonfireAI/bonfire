@@ -247,6 +247,30 @@ class PipelineEngine:
             )
         )
 
+        # No dispatch happens for a plan that asks more of a card than it allows.
+        breach = self._card_ceiling_breach(plan)
+        if breach is not None:
+            duration = time.monotonic() - start
+            await self._emit(
+                PipelineFailed(
+                    session_id=session_id,
+                    sequence=0,
+                    failed_stage="",
+                    error_message=breach,
+                    total_cost_usd=total_cost,
+                    duration_seconds=duration,
+                    stages_completed=len(stages_done),
+                )
+            )
+            return PipelineResult(
+                success=False,
+                session_id=session_id,
+                stages=stages_done,
+                total_cost_usd=total_cost,
+                duration_seconds=duration,
+                error=breach,
+            )
+
         # Emit StageSkipped for pre-completed stages
         for name in completed:
             await self._emit(
@@ -351,6 +375,34 @@ class PipelineEngine:
             total_cost_usd=total_cost,
             duration_seconds=duration,
         )
+
+    @staticmethod
+    def _card_ceiling_breach(plan: WorkflowPlan) -> str | None:
+        """The first stage asking more than its card allows, as a halt message, else ``None``.
+
+        A role with no card passes; a card that cannot load fails closed, as dispatch does.
+        """
+        for stage in plan.stages:
+            role = _card_role(stage.role)
+            if role is None:
+                continue
+            try:
+                limits = load_card(role).limits
+            except Exception as exc:  # noqa: BLE001 - an unreadable card halts the run
+                return (
+                    f"card ceiling: stage '{stage.name}' cannot be checked, the {role} "
+                    f"card cannot be loaded: {type(exc).__name__}: {exc}"
+                )
+            for field, asked, allowed in (
+                ("max_iterations", stage.max_iterations, limits.tries),
+                ("max_bounces", stage.max_bounces, limits.bounces),
+            ):
+                if allowed is not None and asked > allowed:
+                    return (
+                        f"card ceiling: stage '{stage.name}' asks for {field} {asked}, "
+                        f"above the {role} card's limit of {allowed}"
+                    )
+        return None
 
     # -- Parallel / single group dispatch ------------------------------------
 

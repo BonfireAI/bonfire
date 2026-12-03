@@ -16,8 +16,7 @@ from typing import Any
 import yaml
 from pydantic import AliasChoices, BaseModel, ValidationError
 
-from bonfire.agent.cards import CardError, load_card
-from bonfire.dispatch.card_ceiling import card_role
+from bonfire.agent.cards import CardError, card_role, load_card
 from bonfire.models.plan import StageSpec, WorkflowPlan
 
 
@@ -75,7 +74,7 @@ def load_plan(path: Path) -> WorkflowPlan:
         if role is None:
             continue
         try:
-            tries = load_card(role).limits.tries
+            limits = load_card(role).limits
         except CardError as exc:
             raise PlanFileError(f"{path.name}: stage '{stage.name}': {exc}") from exc
         except Exception as exc:  # noqa: BLE001 - any other fault is still a refusal
@@ -83,9 +82,13 @@ def load_plan(path: Path) -> WorkflowPlan:
                 f"{path.name}: stage '{stage.name}': cannot read the {role} card: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
-        if tries is not None and stage.max_iterations > tries:
-            raise PlanFileError(
-                f"{path.name}: stage '{stage.name}' asks for max_iterations "
-                f"{stage.max_iterations}, above the {role} card's tries of {tries}"
-            )
+        for field, asked, allowed in (
+            ("max_iterations", stage.max_iterations, limits.tries),
+            ("max_bounces", stage.max_bounces, limits.bounces),
+        ):
+            if allowed is not None and asked > allowed:
+                raise PlanFileError(
+                    f"{path.name}: stage '{stage.name}' asks for {field} {asked}, "
+                    f"above the {role} card's limit of {allowed}"
+                )
     return plan

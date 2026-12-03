@@ -42,6 +42,7 @@ limits:
   enforced: words
   tries: null
   turns: null
+  bounces: 3
   minutes: null
 hands_on:
   sections: [message, handoff]

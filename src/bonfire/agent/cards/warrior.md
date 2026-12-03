@@ -41,6 +41,7 @@ limits:
   enforced: words
   tries: 3
   turns: 20
+  bounces: 3
   minutes: null
 hands_on:
   sections: [changes, tests_status, next]

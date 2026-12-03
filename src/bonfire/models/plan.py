@@ -49,7 +49,7 @@ class GateResult(BaseModel):
 class StageSpec(BaseModel):
     """Immutable specification for a single pipeline stage."""
 
-    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
 
     name: str
     agent_name: str = Field(validation_alias=AliasChoices("agent", "agent_name"))
@@ -79,7 +79,7 @@ class WorkflowPlan(BaseModel):
       Error messages include the exact cycle path: A -> B -> C -> A.
     """
 
-    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    model_config = ConfigDict(frozen=True, populate_by_name=True, extra="forbid")
 
     name: str = Field(validation_alias=AliasChoices("name", "task"))
     workflow_type: WorkflowType

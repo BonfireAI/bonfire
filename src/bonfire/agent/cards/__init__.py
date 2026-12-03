@@ -20,6 +20,8 @@ from typing import Any
 
 import yaml
 
+from bonfire.agent.tiers import GAMIFIED_TO_GENERIC
+
 __all__ = [
     "Card",
     "CardError",
@@ -27,6 +29,7 @@ __all__ = [
     "Limits",
     "Rule",
     "Writes",
+    "card_role",
     "load_card",
     "load_cards",
     "missing_sections",
@@ -35,6 +38,11 @@ __all__ = [
 ]
 
 ROLES = ("scout", "knight", "warrior", "prover", "sage", "wizard", "bard", "foreman")
+# Generic role name -> the card that serves it; the first card alias of a generic wins.
+_CARD_BY_GENERIC: dict[str, str] = {}
+for _card, _generic in GAMIFIED_TO_GENERIC.items():
+    if _card in ROLES:
+        _CARD_BY_GENERIC.setdefault(_generic.value, _card)
 _MODELS = ("opus", "sonnet", "haiku")
 _BY = ("tools", "path_fence", "hook", "runner", "launcher", "sandbox")
 _TOP_KEYS = (
@@ -63,6 +71,7 @@ class Limits:
     enforced: str
     tries: int | None
     turns: int | None
+    bounces: int
     minutes: int | None = None
 
 
@@ -117,9 +126,9 @@ def _strings(name: str, key: str, value: Any, *, nonempty: bool = False) -> tupl
     return tuple(value)
 
 
-def _whole(name: str, key: str, value: Any) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise _fail(name, key, "must be an integer of at least 1")
+def _whole(name: str, key: str, value: Any, least: int = 1) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < least:
+        raise _fail(name, key, f"must be an integer of at least {least}")
     return value
 
 
@@ -176,7 +185,7 @@ def _parse(name: str, role: str, source: str) -> Card:
     if tools != "session":
         tools = _strings(name, "tools", tools)
     limits = _mapping(
-        name, "limits", header["limits"], ("enforced", "tries", "turns"), ("minutes",)
+        name, "limits", header["limits"], ("enforced", "tries", "turns", "bounces"), ("minutes",)
     )
     if limits["enforced"] not in ("wall", "words"):
         raise _fail(name, "enforced", "of limits must be 'wall' or 'words'")
@@ -211,6 +220,7 @@ def _parse(name: str, role: str, source: str) -> Card:
                 None if limits[k] is None else _whole(name, k, limits[k])
                 for k in ("tries", "turns")
             ),
+            _whole(name, "bounces", limits["bounces"], least=0),
             None if minutes is None else _whole(name, "minutes", minutes),
         ),
         hands_on=HandsOn(sections, hands["checked"], verbatim),
@@ -220,6 +230,12 @@ def _parse(name: str, role: str, source: str) -> Card:
             create_only=writes.get("create_only", False),
         ),
     )
+
+
+def card_role(role: str) -> str | None:
+    """The card a stage role reads from (case, spaces and generic names normalized)."""
+    normalized = role.strip().lower() if isinstance(role, str) else ""
+    return normalized if normalized in ROLES else _CARD_BY_GENERIC.get(normalized)
 
 
 def load_card(role: str, folder: Path | None = None) -> Card:

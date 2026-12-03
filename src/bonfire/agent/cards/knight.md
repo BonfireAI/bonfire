@@ -38,6 +38,7 @@ limits:
   enforced: words
   tries: 1
   turns: 20
+  bounces: 3
   minutes: null
 hands_on:
   sections: [contract, tests_added, next]

@@ -1151,7 +1151,7 @@ class TestFailedPathEnumIdentity:
 class TestNegativeDriftGuards:
     """Bard is NOT an LLM caller. It holds a bus only to announce its commit.
 
-    Every commit is an event (ruled 2026-12-03), so bard accepts ``event_bus`` and
+    Every commit is an event, so bard accepts ``event_bus`` and
     emits ``GitCommitCreated``; it emits nothing else, and no ``Dispatch*`` event,
     because it calls no model.
     """

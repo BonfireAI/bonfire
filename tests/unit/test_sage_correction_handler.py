@@ -275,7 +275,7 @@ class TestCorrectionEnvelopeShape:
     NB: This class verifies the *contract* shape — that the metadata keys
     exist with the documented values when correction succeeds. The full
     correction-cycle dispatch + tree snapshot + re-verify orchestration is
-    Knight B's lane (TestDispatchToolRestriction, TestPostDispatchVerification);
+    Knight B's section (TestDispatchToolRestriction, TestPostDispatchVerification);
     the landing itself is pinned in ``test_correction_lands.py``.
     """
 
@@ -444,7 +444,7 @@ class TestNeverRaises:
 
     Knight A pins only the *no-raise* property on the public surface;
     detailed exception-source coverage (classifier raise, backend raise,
-    pytest-runner raise) is Knight B's lane. The stage makes no git call of
+    pytest-runner raise) is Knight B's section. The stage makes no git call of
     its own beyond reading its tree, so there is no cherry pick to raise.
     """
 

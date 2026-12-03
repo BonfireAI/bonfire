@@ -99,6 +99,7 @@ Bonfire's source lives under `src/bonfire/`. Packages group by role:
 | `bonfire.scan` | Scanners that turn project state into `VaultEntry` records for ingest. |
 | `bonfire.cost` | Cost ledger consumer, analyzer, and per-dispatch / per-pipeline records. |
 | `bonfire.session` | Session state and JSONL persistence — the durable footprint of a run. |
+| `bonfire.temporal` | Temporal Nexus contracts, the per pipeline topology, and the call helper that refuses an endpoint the topology does not name. Behind the optional `temporal` extra. |
 | `bonfire.xp` | XP / progression — calculator, tracker, display consumer. |
 
 ### CLI and workflows

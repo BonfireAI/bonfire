@@ -34,6 +34,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from bonfire.agent.roles import AgentRole
+from bonfire.git.workflow import CommitUnreadableError
 from bonfire.models.envelope import (
     META_PR_NUMBER,
     META_PR_URL,
@@ -166,9 +167,9 @@ class BardHandler:
         *,
         git_workflow: Any,
         github_client: Any,
+        event_bus: Any,
         base_branch: str = "main",
         config: PipelineConfig | None = None,
-        event_bus: Any = None,
     ) -> None:
         # ``base_branch`` default is ``"main"`` (modern OSS convention; GitHub
         # default since 2020). Repos still on ``master`` should pass
@@ -185,6 +186,17 @@ class BardHandler:
         # templating) can read it without a constructor churn.
         self._config = config
         self._event_bus = event_bus
+
+    async def _announce_commit(self, envelope: Envelope, sha: str) -> None:
+        """Log the commit on the bus; ``sha`` is ``"unknown"`` when it cannot be read."""
+        await self._event_bus.emit(
+            GitCommitCreated(
+                session_id=envelope.envelope_id,
+                sequence=0,
+                sha=sha,
+                message=envelope.task,
+            )
+        )
 
     async def _create_branch(self, branch_name: str) -> str | None:
         """Create *branch_name*; ``None`` reports an "already exists" collision.
@@ -265,10 +277,15 @@ class BardHandler:
             branch_name = created
 
             # 6. Stage + commit. Returns full HEAD SHA.
-            commit_sha = await self._git_workflow.commit(
-                envelope.task,
-                paths=staged_paths,
-            )
+            try:
+                commit_sha = await self._git_workflow.commit(
+                    envelope.task,
+                    paths=staged_paths,
+                )
+            except CommitUnreadableError:
+                # The commit landed; log it, then fail without pushing.
+                await self._announce_commit(envelope, "unknown")
+                raise
 
             # 7. Post-commit assert: did the commit actually introduce a diff?
             if commit_sha == base_sha:
@@ -291,15 +308,7 @@ class BardHandler:
                     ),
                 )
 
-            if self._event_bus is not None:
-                await self._event_bus.emit(
-                    GitCommitCreated(
-                        session_id=envelope.envelope_id,
-                        sequence=0,
-                        sha=commit_sha,
-                        message=envelope.task,
-                    )
-                )
+            await self._announce_commit(envelope, commit_sha)
 
             # 8. Push (keyword-only branch arg -- GitWorkflow.push signature).
             await self._git_workflow.push(branch=branch_name)

@@ -17,7 +17,23 @@ from pathlib import Path
 
 from bonfire.git.workflow import _run_git
 
-__all__ = ["changed_paths", "matches_any", "snapshot_tree"]
+__all__ = [
+    "PATHS_HANDED_ON",
+    "PATHS_NO_CORRECTION",
+    "PATHS_STRAY",
+    "TREE_UNOBSERVABLE",
+    "changed_paths",
+    "judge_tree",
+    "matches_any",
+    "snapshot_tree",
+]
+
+# Outcomes of the post-dispatch path check; the first three are also escalation
+# reasons, and ``TREE_UNOBSERVABLE`` is both a verdict and a reason.
+PATHS_HANDED_ON = "handed_on"
+PATHS_NO_CORRECTION = "no_correction_made"
+PATHS_STRAY = "stray_paths"
+TREE_UNOBSERVABLE = "tree_unobservable"
 
 # Field counts of a ``--porcelain=v2`` entry before its path, by type code. A
 # path may hold spaces, so the entry is split only this many times.
@@ -94,3 +110,23 @@ def matches_any(path: str, patterns: tuple[str, ...]) -> bool:
     """True iff the posix ``path`` matches one of the card's ``writes.only`` globs."""
     parts = tuple(path.split("/"))
     return any(_glob_match(tuple(p.split("/")), parts) for p in patterns)
+
+
+async def judge_tree(
+    repo: Path, before: dict[str, str | None], patterns: tuple[str, ...]
+) -> tuple[str, list[str], list[str]]:
+    """Snapshot again and judge the change against ``patterns``.
+
+    Returns ``(verdict, handed_on, stray)``. Nothing is handed on unless every
+    changed path matches; ``TREE_UNOBSERVABLE`` when the snapshot fails.
+    """
+    after = await snapshot_tree(repo)
+    if after is None:
+        return TREE_UNOBSERVABLE, [], []
+    changed = changed_paths(before, after)
+    stray = [path for path in changed if not matches_any(path, patterns)]
+    if stray:
+        return PATHS_STRAY, [], stray
+    if not changed:
+        return PATHS_NO_CORRECTION, [], []
+    return PATHS_HANDED_ON, changed, []

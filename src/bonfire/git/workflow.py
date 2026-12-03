@@ -68,6 +68,10 @@ async def _run_git(repo_path: Path, *args: str, verbose: bool = False) -> str:
     return stdout.decode().strip()
 
 
+class CommitUnreadableError(RuntimeError):
+    """A commit landed but the sha that names it could not be read back."""
+
+
 class GitWorkflow:
     """Thin async wrapper around the git CLI."""
 
@@ -195,8 +199,12 @@ class GitWorkflow:
             raise RuntimeError("Nothing to commit — no staged changes.")
 
         await _run_git(self._repo, "commit", "-m", message)
-        sha = await _run_git(self._repo, "rev-parse", "HEAD")
-        return sha
+        try:
+            return await _run_git(self._repo, "rev-parse", "HEAD")
+        except RuntimeError as exc:
+            raise CommitUnreadableError(
+                "a commit landed but its sha could not be read back"
+            ) from exc
 
     # ------------------------------------------------------------------
     # Status, diff & log

@@ -173,8 +173,7 @@ def compose_system_prompt(
     """
     if role not in DISPATCHABLE_ROLES:
         raise ValueError(
-            f"{role!r} is not a dispatchable role; expected one of "
-            f"{list(DISPATCHABLE_ROLES)}"
+            f"{role!r} is not a dispatchable role; expected one of {list(DISPATCHABLE_ROLES)}"
         )
     generic = str(GAMIFIED_TO_GENERIC[role])
     role_block = _load_role_block(generic, project_root)

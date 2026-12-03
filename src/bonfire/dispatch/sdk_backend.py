@@ -261,7 +261,6 @@ def _apply_rules_from_env(option_kwargs: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
-
 def _system_prompt_for_role(role: str) -> tuple[str | None, dict[str, Any]]:
     """Compose the axioms plus identity block for *role*, or None.
 

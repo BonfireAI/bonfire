@@ -204,9 +204,9 @@ class TestHookMatcherShape:
         matcher = matchers[0]
         matcher_str = getattr(matcher, "matcher", None)
         # UPDATED 2026-09-01: the gated set grew from Bash|Write|Edit to include
-# the read-shaped tools. Bonfire's write boundary protects the HOST from a
-# stage; it never bounded what a stage may READ into a prompt bound for a
-# remote model. The unanchored property this test exists for is unchanged.
+        # the read-shaped tools. Bonfire's write boundary protects the HOST from a
+        # stage; it never bounded what a stage may READ into a prompt bound for a
+        # remote model. The unanchored property this test exists for is unchanged.
         assert matcher_str == "Bash|Write|Edit|Read|Grep|Glob", (
             f"matcher MUST be 'Bash|Write|Edit|Read|Grep|Glob' unanchored. Got {matcher_str!r}"
         )

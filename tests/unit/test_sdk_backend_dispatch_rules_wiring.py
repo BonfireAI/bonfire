@@ -40,9 +40,7 @@ class TestWhenTheEnvVarIsSet:
         assert out["max_turns"] == 9
         assert out["model"] == "m"
 
-    def test_a_bad_rules_file_raises_rather_than_dispatching_unbounded(
-        self, tmp_path, monkeypatch
-    ):
+    def test_a_bad_rules_file_raises_rather_than_dispatching_unbounded(self, tmp_path, monkeypatch):
         bad = tmp_path / "bad.json"
         bad.write_text("{nope")
         monkeypatch.setenv(DISPATCH_RULES_ENV, str(bad))

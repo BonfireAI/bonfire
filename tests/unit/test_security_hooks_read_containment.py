@@ -43,9 +43,7 @@ def _call(hook, tool_name: str, tool_input: dict) -> dict:
 
 
 def _denied(result: dict) -> bool:
-    return (
-        result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
-    )
+    return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
 
 @pytest.fixture
@@ -73,9 +71,7 @@ class TestAPathInsideTheRootIsAllowed:
         assert not _denied(_call(hook, "Read", {"file_path": str(root / "inside.txt")}))
 
     def test_read_of_a_file_in_a_subdirectory(self, hook, root):
-        assert not _denied(
-            _call(hook, "Read", {"file_path": str(root / "sub" / "deeper.txt")})
-        )
+        assert not _denied(_call(hook, "Read", {"file_path": str(root / "sub" / "deeper.txt")}))
 
     def test_grep_with_no_path_defaults_to_the_root(self, hook):
         assert not _denied(_call(hook, "Grep", {"pattern": "anything"}))
@@ -84,9 +80,7 @@ class TestAPathInsideTheRootIsAllowed:
         assert not _denied(_call(hook, "Glob", {"pattern": "**/*.py"}))
 
     def test_grep_scoped_to_a_subdirectory(self, hook, root):
-        assert not _denied(
-            _call(hook, "Grep", {"pattern": "x", "path": str(root / "sub")})
-        )
+        assert not _denied(_call(hook, "Grep", {"pattern": "x", "path": str(root / "sub")}))
 
 
 class TestAPathOutsideTheRootIsDenied:
@@ -146,9 +140,7 @@ class TestTheMatcherActuallyReachesTheseTools:
 
 class TestTheWriteBoundaryStillHolds:
     def test_a_credential_write_is_still_denied(self, hook):
-        assert _denied(
-            _call(hook, "Write", {"file_path": os.path.expanduser("~/.ssh/id_rsa")})
-        )
+        assert _denied(_call(hook, "Write", {"file_path": os.path.expanduser("~/.ssh/id_rsa")}))
 
     def test_an_ordinary_write_inside_the_root_is_still_allowed(self, hook, root):
         assert not _denied(

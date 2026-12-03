@@ -103,6 +103,53 @@ class BounceMixin:
         """``"budget_usd=N"`` when ``spent`` has reached the plan budget, else ``None``."""
         return f"budget_usd={plan.budget_usd:.2f}" if spent >= plan.budget_usd else None
 
+    async def _retry_original(
+        self,
+        spec: StageSpec,
+        completed: dict[str, Envelope],
+        spent: float,
+        plan: WorkflowPlan,
+        session_id: str,
+        initial_envelope: Envelope | None,
+        original_cost: float,
+        retry_total: float,
+    ) -> tuple[Envelope | None, float, str | None, GateResult | None]:
+        """Re-run the original stage after a bounce target and re-evaluate its gates.
+
+        Returns ``(retry_env, retry_cost, cap, new_failure)``: ``retry_env`` is ``None``
+        when the budget or the retry stopped the run, and ``new_failure`` is ``None``
+        when the gates passed.
+        """
+        cap = self._bounce_budget_spent(plan, spent)
+        if cap is not None:
+            return None, 0.0, cap, None
+        retry_env = await self._execute_stage(
+            spec,
+            completed,
+            spent,
+            plan,
+            session_id,
+            initial_envelope,
+        )
+        retry_cost = retry_env.cost_usd
+        # Record the latest retry with the original's cost plus every retry's, so a
+        # halt at any point leaves the sum of stage costs equal to the total. H6.
+        retry_env = retry_env.model_copy(
+            update={"cost_usd": original_cost + (retry_total + retry_cost)}
+        )
+        completed[spec.name] = retry_env
+
+        if retry_env.status == TaskStatus.FAILED:
+            # The bounce target SUCCEEDED; the original's retry failed.
+            # ``failed_stage`` already names the original; no
+            # ``failed_handler`` distinction to make on this branch.
+            return None, retry_cost, None, None
+
+        passed, new_failure = await self._evaluate_gates(
+            spec, retry_env, completed, spent, session_id
+        )
+        return retry_env, retry_cost, None, None if passed else new_failure
+
     async def _handle_bounce(
         self,
         plan: WorkflowPlan,
@@ -184,35 +231,20 @@ class BounceMixin:
                 # identify which handler died (H4).
                 return None, cost_delta, target_name, failure, None
 
-            # Re-execute the original stage.
-            cap = self._bounce_budget_spent(plan, total_cost + cost_delta)
-            if cap is not None:
-                return None, cost_delta, None, failure, cap
-            retry_env = await self._execute_stage(
+            retry_env, retry_cost, cap, new_failure = await self._retry_original(
                 spec,
                 completed,
                 total_cost + cost_delta,
                 plan,
                 session_id,
                 initial_envelope,
+                original_cost,
+                retry_total,
             )
-            gates_cost = total_cost + cost_delta
-            cost_delta += retry_env.cost_usd
-            retry_total += retry_env.cost_usd
-            # Record the latest retry with the original's cost plus every retry's, so a
-            # halt at any point leaves the sum of stage costs equal to the total. H6.
-            retry_env = retry_env.model_copy(update={"cost_usd": original_cost + retry_total})
-            completed[spec.name] = retry_env
-
-            if retry_env.status == TaskStatus.FAILED:
-                # The bounce target SUCCEEDED; the original's retry failed.
-                # ``failed_stage`` already names the original; no
-                # ``failed_handler`` distinction to make on this branch.
-                return None, cost_delta, None, failure, None
-
-            passed, new_failure = await self._evaluate_gates(
-                spec, retry_env, completed, gates_cost, session_id
-            )
-            if passed or new_failure is None:
-                return retry_env, cost_delta, None, failure, None
+            cost_delta += retry_cost
+            retry_total += retry_cost
+            # Halted (``retry_env`` None, ``cap`` set only if a cap stopped it) or the
+            # gates passed (``retry_env`` set, ``cap`` None).
+            if retry_env is None or new_failure is None:
+                return retry_env, cost_delta, None, failure, cap
             failure = new_failure

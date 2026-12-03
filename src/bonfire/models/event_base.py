@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import time
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -94,6 +95,8 @@ class BonfireEvent(BaseModel):
     session_id: str
     sequence: int
     # event_type is defined per-subclass as a Literal field
+    if TYPE_CHECKING:
+        event_type: str
 
     # session_id is interpolated into filesystem paths downstream
     # (session/persistence.py, engine/checkpoint.py). Reject path-traversal

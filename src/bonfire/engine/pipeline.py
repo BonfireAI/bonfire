@@ -30,8 +30,8 @@ from graphlib import TopologicalSorter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from bonfire.agent.cards import load_card
-from bonfire.dispatch.card_ceiling import _card_role, wrap_backend
+from bonfire.agent.cards import CardError, card_role, plan_ceiling
+from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.runner import execute_with_retry
 from bonfire.engine import factory
 from bonfire.engine.checkpoint import write_progress
@@ -338,30 +338,20 @@ class PipelineEngine:
     def _card_ceiling_breach(plan: WorkflowPlan) -> str | None:
         """The first stage asking more than its card allows, as a halt message, else ``None``.
 
-        A role with no card passes. Any fault reading a card halts the run, as the plan
-        loader does; dispatch refuses only on a ``CardError`` and dispatches anyway on
-        other faults.
+        A role with no card passes. A ``CardError`` halts the run; any other fault
+        rises to the run boundary.
         """
         for stage in plan.stages:
-            role = _card_role(stage.role)
-            if role is None:
-                continue
             try:
-                limits = load_card(role).limits
-            except Exception as exc:  # noqa: BLE001 - an unreadable card halts the run
+                breach = plan_ceiling.stage_ceiling_breach(stage)
+            except CardError as exc:
                 return (
-                    f"card ceiling: stage '{stage.name}' cannot be checked, the {role} "
-                    f"card cannot be loaded: {type(exc).__name__}: {exc}"
+                    f"card ceiling: stage '{stage.name}' cannot be checked, the "
+                    f"{card_role(stage.role)} card cannot be loaded: "
+                    f"{type(exc).__name__}: {exc}"
                 )
-            for field, asked, allowed in (
-                ("max_iterations", stage.max_iterations, limits.tries),
-                ("max_bounces", stage.max_bounces, limits.bounces),
-            ):
-                if allowed is not None and asked > allowed:
-                    return (
-                        f"card ceiling: stage '{stage.name}' asks for {field} {asked}, "
-                        f"above the {role} card's limit of {allowed}"
-                    )
+            if breach is not None:
+                return f"card ceiling: {breach}"
         return None
 
     # -- Parallel / single group dispatch ------------------------------------

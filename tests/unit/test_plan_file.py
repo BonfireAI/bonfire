@@ -194,21 +194,22 @@ _KNIGHT_STAGE = """\
 
 def test_broken_knight_card_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     mod = _plan_file()
-    real = mod.load_card
+    real = load_card
 
     def broken(role: str, *args: object, **kwargs: object) -> object:
         if role == "knight":
             raise CardError("knight.md: key 'limits' is broken on purpose")
         return real(role, *args, **kwargs)
 
-    monkeypatch.setattr(mod, "load_card", broken)
+    # The package attribute, the one seam the loader and the engine share.
+    monkeypatch.setattr("bonfire.agent.cards.load_card", broken)
     path = _write(tmp_path, _KNIGHT_STAGE)
     with pytest.raises(mod.PlanFileError) as caught:
         mod.load_plan(path)
     assert "key 'limits' is broken on purpose" in str(caught.value)
 
 
-def test_unexpected_fault_reading_a_card_is_a_plan_file_error(
+def test_unexpected_fault_reading_a_card_escapes_load_plan_with_no_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mod = _plan_file()
@@ -216,14 +217,16 @@ def test_unexpected_fault_reading_a_card_is_a_plan_file_error(
     def faulty(role: str, *args: object, **kwargs: object) -> object:
         raise RuntimeError("card store unreadable")
 
-    monkeypatch.setattr(mod, "load_card", faulty)
+    monkeypatch.setattr("bonfire.agent.cards.load_card", faulty)
     path = _write(tmp_path, _KNIGHT_STAGE)
     with pytest.raises(Exception) as caught:
-        mod.load_plan(path)
-    assert isinstance(caught.value, mod.PlanFileError), (
-        f"{type(caught.value).__name__} escaped load_plan instead of PlanFileError"
+        returned = mod.load_plan(path)
+        # pytest.fail raises past pytest.raises(Exception): it is not an Exception.
+        pytest.fail(f"load_plan returned {returned!r} while the card read raised RuntimeError")
+    assert type(caught.value) is RuntimeError, (
+        f"{type(caught.value).__name__} escaped load_plan, not the card read's RuntimeError"
     )
-    assert path.name in str(caught.value)
+    assert str(caught.value) == "card store unreadable"
 
 
 def test_missing_stage_name_is_refused_naming_the_field(tmp_path: Path) -> None:

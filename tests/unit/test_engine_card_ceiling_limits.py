@@ -7,9 +7,18 @@ It proves that a plan built in code with ``max_iterations`` above
 the card's ``tries`` or ``max_bounces`` above its ``bounces`` fails the run with
 no dispatch at all, and the halt names the card ceiling, the stage, the field,
 the number asked and the card's number. A role with no card passes.
+
+The engine and the plan loader hold one check between them,
+``bonfire.agent.cards.plan_ceiling.stage_ceiling_breach``, and both read the card
+through the package attribute ``bonfire.agent.cards.load_card``. Only a ``CardError``
+is turned into a halt; any other fault fails the run at ``run()``'s boundary.
 """
 
 from __future__ import annotations
+
+import importlib
+from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -120,8 +129,8 @@ async def test_knight_card_that_cannot_load_fails_before_any_dispatch(
             raise CardError("knight.md: no YAML header between '---' lines")
         return real(role, *args, **kwargs)
 
+    # Only the package attribute: the engine must read the card through it.
     monkeypatch.setattr("bonfire.agent.cards.load_card", broken)
-    monkeypatch.setattr("bonfire.engine.pipeline.load_card", broken)
     stage = StageSpec(name="write_tests", agent_name="knight", role="knight")
     backend, result, failed = await _run(stage)
     assert result.success is False, "a stage whose card cannot load ran"
@@ -129,3 +138,82 @@ async def test_knight_card_that_cannot_load_fails_before_any_dispatch(
     assert len(failed) == 1
     assert "card ceiling" in result.error
     assert "card ceiling" in failed[0].error_message
+
+
+async def test_unexpected_fault_reading_the_knight_card_fails_the_run_at_its_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = load_card
+
+    def faulty(role: str, *args: object, **kwargs: object) -> object:
+        if role == "knight":
+            raise RuntimeError("card store unreadable")
+        return real(role, *args, **kwargs)
+
+    monkeypatch.setattr("bonfire.agent.cards.load_card", faulty)
+    stage = StageSpec(name="write_tests", agent_name="knight", role="knight")
+    backend, result, failed = await _run(stage)
+    assert result.success is False, "a stage whose card read raised RuntimeError ran"
+    assert backend.calls == 0, f"the backend was called {backend.calls} times before the halt"
+    assert result.failed_stage == "", f"failed_stage is {result.failed_stage!r}, not ''"
+    # The words of run()'s boundary, not a card ceiling halt that swallowed the fault.
+    assert result.error == "RuntimeError: card store unreadable", (
+        f"the RuntimeError did not reach run()'s boundary: {result.error!r}"
+    )
+    assert len(failed) == 1
+    assert failed[0].error_message == result.error
+
+
+_SHARED = "bonfire.agent.cards.plan_ceiling"
+_BREACH = "stage 'write_tests' asks for max_iterations 7, above the knight card's limit of 1"
+_KNIGHT_PLAN = """\
+name: ceiling
+workflow_type: standard
+stages:
+  - name: write_tests
+    agent_name: knight
+    role: knight
+"""
+
+
+def _shared_check() -> ModuleType:
+    """The one ceiling check's module, or a failure naming it while it does not exist."""
+    try:
+        return importlib.import_module(_SHARED)
+    except ModuleNotFoundError as exc:
+        if exc.name != _SHARED:
+            raise
+        pytest.fail(f"{_SHARED} is missing: it must define stage_ceiling_breach(stage)")
+
+
+async def test_engine_and_plan_loader_both_halt_on_the_one_shared_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = _shared_check()
+    assert hasattr(shared, "stage_ceiling_breach"), f"{_SHARED} defines no stage_ceiling_breach"
+
+    def breach(stage: StageSpec) -> str | None:
+        return _BREACH if stage.name == "write_tests" else None
+
+    # The stage sits within the real knight card, so only the shared check can refuse it.
+    monkeypatch.setattr(shared, "stage_ceiling_breach", breach)
+
+    from bonfire.workflow.plan_file import PlanFileError, load_plan
+
+    path = tmp_path / "plan.yaml"
+    path.write_text(_KNIGHT_PLAN, encoding="utf-8")
+    with pytest.raises(PlanFileError) as caught:
+        load_plan(path)
+    assert str(caught.value) == f"plan.yaml: {_BREACH}", (
+        f"the plan loader did not refuse with the shared check's words: {caught.value}"
+    )
+
+    stage = StageSpec(name="write_tests", agent_name="knight", role="knight")
+    backend, result, failed = await _run(stage)
+    assert result.success is False, "the engine ran a stage the shared check refused"
+    assert backend.calls == 0, f"the backend was called {backend.calls} times before the halt"
+    assert result.error == f"card ceiling: {_BREACH}", (
+        f"the engine did not halt with the shared check's words: {result.error!r}"
+    )
+    assert len(failed) == 1
+    assert failed[0].error_message == result.error

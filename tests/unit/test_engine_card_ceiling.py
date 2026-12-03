@@ -11,9 +11,10 @@ inner backend is never called.
 
 Seam this file assumes (the test writer's choice, not the contract's): since piece 3
 the ceiling lives in ``bonfire.dispatch.card_ceiling``, and the engine is handed a
-backend wrapped by its ``wrap_backend``, as composition hands it. The card is read
-through ``bonfire.agent.cards.load_card`` at dispatch time, so patching that name, or
-the same name in ``bonfire.dispatch.card_ceiling``, reaches it.
+backend wrapped by its ``wrap_backend``, as composition hands it. The ceiling reads the
+card through the name ``load_card`` in ``bonfire.dispatch.card_ceiling``, so the fault
+tests patch that name alone: the engine's run start check reads the package attribute and
+is tested in test_engine_card_ceiling_limits.py.
 """
 
 from __future__ import annotations
@@ -101,9 +102,9 @@ def _one(events: list[BonfireEvent]) -> Any:
     return events[0]
 
 
-def _patch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
-    monkeypatch.setattr("bonfire.agent.cards.load_card", fake)
-    monkeypatch.setattr("bonfire.dispatch.card_ceiling.load_card", fake, raising=False)
+def _patch_dispatch_load_card(monkeypatch: pytest.MonkeyPatch, fake: Any) -> None:
+    """Reach the dispatch ceiling alone, leaving the run-start check its real card."""
+    monkeypatch.setattr("bonfire.dispatch.card_ceiling.load_card", fake)
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +230,7 @@ async def test_broken_knight_card_fails_the_stage_before_dispatch(
     def _from_folder(role: str, folder_arg: Path | None = None) -> Any:
         return real(role, folder)
 
-    _patch_load_card(monkeypatch, _from_folder)
+    _patch_dispatch_load_card(monkeypatch, _from_folder)
     result, backend, _ = await _run("knight", _Policy(["Read"]))
     assert backend.calls == [], "a knight with a broken card was dispatched"
     assert result.success is False
@@ -243,7 +244,7 @@ async def test_ceiling_bug_fails_the_stage_naming_the_exception_and_never_dispat
     def _bug(role: str, folder: Path | None = None) -> Any:
         raise RuntimeError("ceiling bug")
 
-    _patch_load_card(monkeypatch, _bug)
+    _patch_dispatch_load_card(monkeypatch, _bug)
     result, backend, events = await _run("knight", _Policy(["Bash", "Read"]))
     assert backend.calls == [], (
         f"a faulted ceiling dispatched the knight with {backend.calls[0][1].tools!r}: "

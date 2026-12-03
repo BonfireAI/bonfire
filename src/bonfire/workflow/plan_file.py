@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 from pydantic import AliasChoices, BaseModel, ValidationError
 
-from bonfire.agent.cards import CardError, Limits, card_role, load_card
+from bonfire.agent.cards import CardError, plan_ceiling
 from bonfire.models.plan import StageSpec, WorkflowPlan
 
 
@@ -68,32 +68,13 @@ def _validate(path: Path, raw: dict[str, Any]) -> WorkflowPlan:
         raise PlanFileError(f"{path.name}: {detail}") from exc
 
 
-def _card_limits(path: Path, stage: StageSpec, role: str) -> Limits:
+def _check_card_ceiling(path: Path, stage: StageSpec) -> None:
     try:
-        return load_card(role).limits
+        breach = plan_ceiling.stage_ceiling_breach(stage)
     except CardError as exc:
         raise PlanFileError(f"{path.name}: stage '{stage.name}': {exc}") from exc
-    except Exception as exc:  # noqa: BLE001 - an unreadable card refuses the plan
-        raise PlanFileError(
-            f"{path.name}: stage '{stage.name}': cannot read the {role} card: "
-            f"{type(exc).__name__}: {exc}"
-        ) from exc
-
-
-def _check_card_ceiling(path: Path, stage: StageSpec) -> None:
-    role = card_role(stage.role)
-    if role is None:
-        return
-    limits = _card_limits(path, stage, role)
-    for field, asked, allowed in (
-        ("max_iterations", stage.max_iterations, limits.tries),
-        ("max_bounces", stage.max_bounces, limits.bounces),
-    ):
-        if allowed is not None and asked > allowed:
-            raise PlanFileError(
-                f"{path.name}: stage '{stage.name}' asks for {field} {asked}, "
-                f"above the {role} card's limit of {allowed}"
-            )
+    if breach is not None:
+        raise PlanFileError(f"{path.name}: {breach}")
 
 
 def load_plan(path: Path) -> WorkflowPlan:

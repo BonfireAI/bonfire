@@ -650,7 +650,7 @@ class SageCorrectionBounceHandler:
         always has ``.execute``.
         """
         execute_attr = getattr(self._backend, "execute", None)
-        if execute_attr is not None:
+        if execute_attr is not None and self._backend is not None:
             return await run_handler_dispatch(
                 backend=self._backend,
                 envelope=envelope,

@@ -100,7 +100,9 @@ def _fail(name: str, key: str, problem: str) -> CardError:
     return CardError(f"{name}: key {key!r} {problem}")
 
 
-def _mapping(name: str, key: str, value: Any, required: tuple[str, ...], optional=()) -> dict:
+def _mapping(
+    name: str, key: str, value: Any, required: tuple[str, ...], optional: tuple[str, ...] = ()
+) -> dict:
     if not isinstance(value, dict):
         raise _fail(name, key, "must be a mapping")
     for missing in (k for k in required if k not in value):
@@ -123,6 +125,23 @@ def _whole(name: str, key: str, value: Any) -> int:
     return value
 
 
+def _check_words_rule(name: str, raw: dict) -> None:
+    for extra in ("by", "test", "on"):
+        if extra in raw:
+            raise _fail(name, extra, "must not be carried by a words rule")
+
+
+def _check_wall_rule(name: str, raw: dict) -> None:
+    if raw.get("by") not in _BY:
+        raise _fail(name, "by", f"must be one of {', '.join(_BY)} on a wall rule")
+    test = raw.get("test")
+    if not isinstance(test, str) or not _TEST.fullmatch(test):
+        raise _fail(name, "test", "must be tests/<path>.py::<name>")
+    on = raw.get("on")
+    if not isinstance(on, list) or not on or any(o not in _ON for o in on):
+        raise _fail(name, "on", f"must be a non-empty list from {', '.join(_ON)}")
+
+
 def _rule(name: str, key: str, value: Any) -> Rule:
     if isinstance(value, dict) and True in value:  # YAML 1.1 reads a bare ``on`` as true
         value = {("on" if k is True else k): v for k, v in value.items()}
@@ -130,18 +149,9 @@ def _rule(name: str, key: str, value: Any) -> Rule:
     if not isinstance(raw["text"], str) or not raw["text"]:
         raise _fail(name, "text", "must be text")
     if raw["enforced"] == "words":
-        for extra in ("by", "test", "on"):
-            if extra in raw:
-                raise _fail(name, extra, "must not be carried by a words rule")
+        _check_words_rule(name, raw)
     elif raw["enforced"] == "wall":
-        if raw.get("by") not in _BY:
-            raise _fail(name, "by", f"must be one of {', '.join(_BY)} on a wall rule")
-        test = raw.get("test")
-        if not isinstance(test, str) or not _TEST.fullmatch(test):
-            raise _fail(name, "test", "must be tests/<path>.py::<name>")
-        on = raw.get("on")
-        if not isinstance(on, list) or not on or any(o not in _ON for o in on):
-            raise _fail(name, "on", f"must be a non-empty list from {', '.join(_ON)}")
+        _check_wall_rule(name, raw)
     else:
         raise _fail(name, "enforced", "must be 'wall' or 'words'")
     on = tuple(raw["on"]) if "on" in raw else None
@@ -154,7 +164,8 @@ def _rules(name: str, key: str, value: Any) -> tuple[Rule, ...]:
     return tuple(_rule(name, key, item) for item in value)
 
 
-def _parse(name: str, role: str, source: str) -> Card:
+def _read_header(name: str, role: str, source: str) -> tuple[dict, str]:
+    """The checked header mapping and the raw text after it."""
     found = _FILE.match(source)
     if found is None:
         raise CardError(f"{name}: no YAML header between '---' lines")
@@ -172,15 +183,19 @@ def _parse(name: str, role: str, source: str) -> Card:
     _whole(name, "version", header["version"])
     if not isinstance(header["purpose"], str) or not header["purpose"]:
         raise _fail(name, "purpose", "must be text")
-    tools = header["tools"]
-    if tools != "session":
-        tools = _strings(name, "tools", tools)
+    return header, found.group(2)
+
+
+def _limits_block(name: str, header: dict) -> dict:
     limits = _mapping(
         name, "limits", header["limits"], ("enforced", "tries", "turns"), ("minutes",)
     )
     if limits["enforced"] not in ("wall", "words"):
         raise _fail(name, "enforced", "of limits must be 'wall' or 'words'")
-    minutes = limits.get("minutes")
+    return limits
+
+
+def _hands_on_block(name: str, header: dict) -> HandsOn:
     hands = _mapping(name, "hands_on", header["hands_on"], ("sections", "checked"), ("verbatim",))
     if not isinstance(hands["checked"], bool):
         raise _fail(name, "checked", "must be true or false")
@@ -188,12 +203,28 @@ def _parse(name: str, role: str, source: str) -> Card:
     verbatim = hands.get("verbatim")
     if "verbatim" in hands and verbatim not in sections:
         raise _fail(name, "verbatim", "must be a string naming one of the sections")
+    return HandsOn(sections, hands["checked"], verbatim)
+
+
+def _writes_block(name: str, header: dict) -> dict:
     writes = _mapping(
         name, "writes", header.get("writes", {}), (), ("only", "never", "create_only")
     )
     if not isinstance(writes.get("create_only", False), bool):
         raise _fail(name, "create_only", "must be true or false")
-    text = found.group(2).strip()
+    return writes
+
+
+def _parse(name: str, role: str, source: str) -> Card:
+    header, body = _read_header(name, role, source)
+    tools = header["tools"]
+    if tools != "session":
+        tools = _strings(name, "tools", tools)
+    limits = _limits_block(name, header)
+    minutes = limits.get("minutes")
+    hands_on = _hands_on_block(name, header)
+    writes = _writes_block(name, header)
+    text = body.strip()
     if not text:
         raise CardError(f"{name}: no role text after the header")
     return Card(
@@ -206,17 +237,16 @@ def _parse(name: str, role: str, source: str) -> Card:
         never=_rules(name, "never", header["never"]),
         tools=tools,
         limits=Limits(
-            limits["enforced"],
-            *(
-                None if limits[k] is None else _whole(name, k, limits[k])
-                for k in ("tries", "turns")
-            ),
-            None if minutes is None else _whole(name, "minutes", minutes),
+            enforced=limits["enforced"],
+            tries=None if limits["tries"] is None else _whole(name, "tries", limits["tries"]),
+            turns=None if limits["turns"] is None else _whole(name, "turns", limits["turns"]),
+            minutes=None if minutes is None else _whole(name, "minutes", minutes),
         ),
-        hands_on=HandsOn(sections, hands["checked"], verbatim),
+        hands_on=hands_on,
         text=text,
         writes=Writes(
-            *(_strings(name, k, writes[k]) if k in writes else () for k in ("only", "never")),
+            only=_strings(name, "only", writes["only"]) if "only" in writes else (),
+            never=_strings(name, "never", writes["never"]) if "never" in writes else (),
             create_only=writes.get("create_only", False),
         ),
     )

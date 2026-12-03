@@ -274,9 +274,9 @@ class TestCorrectionEnvelopeShape:
 
     NB: This class verifies the *contract* shape — that the metadata keys
     exist with the documented values when correction succeeds. The full
-    correction-cycle dispatch + cherry-pick + re-verify orchestration is
-    Knight B's lane (TestSageRerunBackend, TestCherryPickFlow,
-    TestReverifyOrchestration).
+    correction-cycle dispatch + tree snapshot + re-verify orchestration is
+    Knight B's lane (TestDispatchToolRestriction, TestPostDispatchVerification);
+    the landing itself is pinned in ``test_correction_lands.py``.
     """
 
     def test_meta_bounce_verdict_constant_importable(self) -> None:
@@ -444,7 +444,8 @@ class TestNeverRaises:
 
     Knight A pins only the *no-raise* property on the public surface;
     detailed exception-source coverage (classifier raise, backend raise,
-    git-cherry-pick raise, pytest-runner raise) is Knight B's lane.
+    pytest-runner raise) is Knight B's lane. The stage makes no git call of
+    its own beyond reading its tree, so there is no cherry pick to raise.
     """
 
     async def test_handle_with_minimal_inputs_never_raises(self) -> None:

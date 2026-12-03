@@ -9,6 +9,7 @@ and hand what passes to bard as ``file_modified`` artifacts.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -58,12 +59,13 @@ class _Bus:
 
 
 class _Runner:
-    def __init__(self) -> None:
+    def __init__(self, returncode: int = 0) -> None:
+        self.returncode = returncode
         self.calls: list[Any] = []
 
     def run(self, args: Any) -> SimpleNamespace:
         self.calls.append(args)
-        return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=self.returncode)
 
 
 def _stage() -> StageSpec:
@@ -76,16 +78,17 @@ def _stage() -> StageSpec:
     )
 
 
-async def _run(
-    knight: _Knight,
+async def _handle(
+    backend: _Knight | None,
+    runner: _Runner | None,
     repo_path: Path | None,
     envelope: Envelope | None = None,
-) -> tuple[Envelope, _Bus, _Runner]:
+) -> tuple[Envelope, _Bus]:
     from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
 
-    bus, runner = _Bus(), _Runner()
+    bus = _Bus()
     handler = SageCorrectionBounceHandler(
-        backend=knight,
+        backend=backend,
         repo_path=repo_path,
         event_bus=bus,
         pytest_runner=runner,
@@ -96,6 +99,16 @@ async def _run(
         envelope or Envelope(task="correct the marks"),
         {"classifier_verdict": "sage_under_marked"},
     )
+    return result, bus
+
+
+async def _run(
+    knight: _Knight,
+    repo_path: Path | None,
+    envelope: Envelope | None = None,
+) -> tuple[Envelope, _Bus, _Runner]:
+    runner = _Runner()
+    result, bus = await _handle(knight, runner, repo_path, envelope)
     return result, bus, runner
 
 
@@ -229,6 +242,109 @@ async def test_c6_no_repo_path_means_no_dispatch(correction_repo: Path, knight_e
     result, _, runner = await _run(knight, None)
 
     assert knight.options == [], "a stage that cannot observe its tree must not dispatch"
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "tree_unobservable"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_c11_a_warriors_file_restored_to_head_is_a_stray(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import (
+        META_CORRECTION_ESCALATION_REASON,
+        META_CORRECTION_STRAY_PATHS,
+    )
+
+    committed = (correction_repo / _SRC_FILE).read_text(encoding="utf-8")
+    knight_edits(correction_repo, _SRC_FILE)  # the warrior's work, uncommitted until bard
+
+    def restore(repo: Path, *paths: str) -> None:
+        for rel in paths:
+            (repo / rel).write_text(committed, encoding="utf-8")
+
+    result, bus, runner = await _run(_Knight(correction_repo, restore, _SRC_FILE), correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "stray_paths", (
+        "a path listed before the dispatch and gone after is a change; restoring the "
+        "warrior's source file is outside the knight's card"
+    )
+    assert result.metadata.get(META_CORRECTION_STRAY_PATHS) == [_SRC_FILE]
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.artifacts == []
+    assert runner.calls == []
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("stray_paths", [], [_SRC_FILE])
+
+
+@pytest.mark.asyncio
+async def test_c12_a_failed_after_snapshot_is_reported(correction_repo: Path) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    def remove_git(repo: Path, *_: str) -> None:
+        shutil.rmtree(repo / ".git")
+
+    result, bus, runner = await _run(_Knight(correction_repo, remove_git), correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "tree_unobservable"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert runner.calls == []
+    event = _one_event(bus)
+    assert (event.verdict, event.handed_on, event.stray) == ("tree_unobservable", [], [])
+
+
+@pytest.mark.asyncio
+async def test_c13_no_backend_escalates_as_backend_unavailable(correction_repo: Path) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    runner = _Runner()
+    result, _ = await _handle(None, runner, correction_repo)
+
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "backend_unavailable"
+    assert runner.calls == []
+
+
+@pytest.mark.asyncio
+async def test_c13_no_runner_escalates_as_no_rerun(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE)
+    result, bus = await _handle(knight, None, correction_repo)
+
+    assert _one_event(bus).verdict == "handed_on", "the case must reach the rerun step"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "no_rerun"
+
+
+@pytest.mark.asyncio
+async def test_c13_a_red_rerun_escalates_as_rerun_red(
+    correction_repo: Path, knight_edits: Any
+) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    knight = _Knight(correction_repo, knight_edits, _TEST_FILE)
+    runner = _Runner(returncode=1)
+    result, _ = await _handle(knight, runner, correction_repo)
+
+    assert len(runner.calls) == 1, "the case must reach the rerun"
+    assert result.metadata.get(META_CORRECTION_ESCALATED) is True
+    assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "rerun_red"
+
+
+@pytest.mark.asyncio
+async def test_c14_a_plain_folder_is_unobservable(tmp_path: Path, knight_edits: Any) -> None:
+    from bonfire.models.envelope import META_CORRECTION_ESCALATION_REASON
+
+    plain = tmp_path / "plain"
+    (plain / "tests").mkdir(parents=True)
+    (plain / _TEST_FILE).write_text("def test_f():\n    pass\n", encoding="utf-8")
+    knight = _Knight(plain, knight_edits, _TEST_FILE)
+    result, _, runner = await _run(knight, plain)
+
+    assert knight.options == [], "a folder that is not a git repository must not be dispatched to"
     assert result.metadata.get(META_CORRECTION_ESCALATION_REASON) == "tree_unobservable"
     assert result.metadata.get(META_CORRECTION_ESCALATED) is True
     assert runner.calls == []

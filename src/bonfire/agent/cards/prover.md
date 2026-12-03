@@ -17,7 +17,7 @@ never:
     enforced: wall
     by: tools
     "on": [agent_tool, engine]
-    test: tests/unit/test_agent_cards.py::test_prover_has_no_write_or_edit
+    test: tests/unit/test_agent_card_tool_walls.py::test_prover_has_no_write_or_edit
   - text: >-
       Change files through a shell command, or run git merge or a force push. You hold
       Bash, so this route is kept by words alone.

@@ -41,7 +41,10 @@ _V2_FIELDS_BEFORE_PATH: dict[str, int] = {"1": 8, "2": 9, "u": 10}
 
 
 def _listed_paths(status: str) -> list[str]:
-    """Paths of a ``git status --porcelain=v2 -z`` listing, ignored entries dropped."""
+    """Paths of a ``git status --porcelain=v2 -z`` listing, ignored entries dropped.
+
+    Raises ``ValueError`` on an entry too short for its type, or a rename with no origin path.
+    """
     paths: list[str] = []
     entries = iter(status.split("\0"))
     for entry in entries:
@@ -50,10 +53,12 @@ def _listed_paths(status: str) -> list[str]:
             paths.append(entry[2:])
         elif code in _V2_FIELDS_BEFORE_PATH:
             fields = entry.split(" ", _V2_FIELDS_BEFORE_PATH[code])
-            if len(fields) > _V2_FIELDS_BEFORE_PATH[code]:
-                paths.append(fields[-1])
-            if code == "2":
-                next(entries, None)  # a rename or copy is followed by its origin path
+            if len(fields) <= _V2_FIELDS_BEFORE_PATH[code]:
+                raise ValueError(f"malformed status entry of type {code!r}")
+            paths.append(fields[-1])
+            # a rename or copy is followed by its origin path
+            if code == "2" and next(entries, None) is None:
+                raise ValueError("rename entry with no origin path")
     return paths
 
 
@@ -73,10 +78,10 @@ async def snapshot_tree(repo: Path) -> dict[str, str | None] | None:
     try:
         top = await _run_git(repo, "rev-parse", "--show-toplevel")
         status = await _run_git(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all")
-    except (RuntimeError, UnicodeDecodeError, OSError):
+        paths = _listed_paths(status)
+    except (RuntimeError, UnicodeDecodeError, OSError, ValueError):
         return None
     root = Path(top)
-    paths = _listed_paths(status)
     digests = await asyncio.to_thread(lambda: [_digest(root / p) for p in paths])
     return dict(zip(paths, digests, strict=True))
 

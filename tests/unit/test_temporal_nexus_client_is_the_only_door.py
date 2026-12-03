@@ -5,8 +5,8 @@
 
 ``temporalio.workflow.create_nexus_client`` returns a client for any endpoint, so the guard in
 ``bonfire.temporal.nexus_client`` would be opt in. The repository's ruff config bans the direct
-call with TID251 and lets exactly one file use it, ``src/bonfire/temporal/nexus.py``, where the
-helper lives. These tests run the repository's own ruff config, not a copy of it.
+call with TID251, and the two private routes behind it, and lets exactly one file use it,
+``src/bonfire/temporal/nexus.py``, where the helper lives. These tests run the repository's own ruff config, not a copy of it.
 """
 
 from __future__ import annotations
@@ -63,27 +63,63 @@ def _ruff_tid251(target: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+PUBLIC = "temporalio.workflow.create_nexus_client"
+# The public function re-exports these; banning only the public name leaves both open.
+PRIVATE = (
+    "temporalio.workflow._nexus.create_nexus_client",
+    "temporalio.workflow._nexus._NexusClient",
+)
+
+# Each spelling, and the text its TID251 finding must contain. The private routes must name
+# their own dotted path, so a finding for the public ban cannot stand in for them.
 SPELLINGS = {
     "module_attribute": (
         "import temporalio.workflow\n"
         "\n"
         "\n"
         "def build(service: type) -> object:\n"
-        '    return temporalio.workflow.create_nexus_client(service=service, endpoint="anything")\n'
+        '    return temporalio.workflow.create_nexus_client(service=service, endpoint="anything")\n',
+        "create_nexus_client",
     ),
     "imported_module": (
         "from temporalio import workflow\n"
         "\n"
         "\n"
         "def build(service: type) -> object:\n"
-        '    return workflow.create_nexus_client(service=service, endpoint="anything")\n'
+        '    return workflow.create_nexus_client(service=service, endpoint="anything")\n',
+        "create_nexus_client",
     ),
     "imported_name": (
         "from temporalio.workflow import create_nexus_client\n"
         "\n"
         "\n"
         "def build(service: type) -> object:\n"
-        '    return create_nexus_client(service=service, endpoint="anything")\n'
+        '    return create_nexus_client(service=service, endpoint="anything")\n',
+        "create_nexus_client",
+    ),
+    "aliased_module": (
+        "import temporalio.workflow as wf\n"
+        "\n"
+        "\n"
+        "def build(service: type) -> object:\n"
+        '    return wf.create_nexus_client(service=service, endpoint="anything")\n',
+        "create_nexus_client",
+    ),
+    "private_module_name": (
+        "from temporalio.workflow._nexus import create_nexus_client\n"
+        "\n"
+        "\n"
+        "def build(service: type) -> object:\n"
+        '    return create_nexus_client(service=service, endpoint="anything")\n',
+        PRIVATE[0],
+    ),
+    "private_client_class": (
+        "import temporalio.workflow._nexus\n"
+        "\n"
+        "\n"
+        "def build(service: type) -> object:\n"
+        '    return temporalio.workflow._nexus._NexusClient(service=service, endpoint="anything")\n',
+        PRIVATE[1],
     ),
 }
 
@@ -94,7 +130,8 @@ def test_ruff_reports_a_direct_nexus_client_creation_as_tid251(
 ) -> None:
     # A file under tmp_path lies outside the project root, so no per-file-ignore can match it.
     planted = tmp_path / f"bypass_by_{spelling}.py"
-    planted.write_text(SPELLINGS[spelling])
+    source, banned = SPELLINGS[spelling]
+    planted.write_text(source)
 
     result = _ruff_tid251(planted)
     output = f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
@@ -102,13 +139,13 @@ def test_ruff_reports_a_direct_nexus_client_creation_as_tid251(
     findings = [
         line
         for line in result.stdout.splitlines()
-        if planted.name in line and "TID251" in line and "create_nexus_client" in line
+        if planted.name in line and "TID251" in line and banned in line
     ]
     assert findings, (
-        f"ruff did not report the {spelling!r} spelling of a direct "
-        "temporalio.workflow.create_nexus_client call as TID251; pyproject.toml must select "
-        "TID251 and ban temporalio.workflow.create_nexus_client in "
-        f"[tool.ruff.lint.flake8-tidy-imports.banned-api].\n{output}"
+        f"ruff did not report the {spelling!r} spelling of a direct Nexus client creation "
+        f"as TID251 naming {banned!r}; pyproject.toml must select TID251 and ban {PUBLIC} "
+        f"and {' and '.join(PRIVATE)} in [tool.ruff.lint.flake8-tidy-imports.banned-api].\n"
+        f"{output}"
     )
 
 
@@ -121,15 +158,25 @@ def test_the_ban_has_exactly_one_exception() -> None:
     )
 
     banned = lint.get("flake8-tidy-imports", {}).get("banned-api", {})
-    entry = banned.get("temporalio.workflow.create_nexus_client")
+    entry = banned.get(PUBLIC)
     assert entry is not None, (
-        "[tool.ruff.lint.flake8-tidy-imports.banned-api] must hold "
-        f"temporalio.workflow.create_nexus_client; it holds {sorted(banned)!r}"
+        f"[tool.ruff.lint.flake8-tidy-imports.banned-api] must hold {PUBLIC}; "
+        f"it holds {sorted(banned)!r}"
     )
     assert "bonfire.temporal.nexus_client" in entry.get("msg", ""), (
         "the ban's message must point authors at bonfire.temporal.nexus_client; "
         f"it is {entry.get('msg')!r}"
     )
+    for name in PRIVATE:
+        private = banned.get(name)
+        assert private is not None, (
+            f"[tool.ruff.lint.flake8-tidy-imports.banned-api] must also hold the private route "
+            f"{name}; it holds {sorted(banned)!r}"
+        )
+        assert private.get("msg") == entry.get("msg"), (
+            f"the ban on {name} must carry the same message as the ban on {PUBLIC}; "
+            f"it is {private.get('msg')!r}"
+        )
 
     exempt = sorted(
         path for path, rules in lint.get("per-file-ignores", {}).items() if "TID251" in rules

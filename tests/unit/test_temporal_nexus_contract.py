@@ -40,7 +40,8 @@ TEMPORAL_REQUIREMENT = "temporalio>=1.36.1,<2"
 
 
 class NotAService:
-    """A class with no Nexus service definition; ``temporalio`` refuses it with ValueError."""
+    """A class with no Nexus service definition; ``temporalio`` would refuse it with ValueError,
+    which inside a workflow is a retried task failure, so the helper must refuse it first."""
 
 
 @nexusrpc.service(name="billing-ledger")
@@ -205,17 +206,40 @@ def test_refusal_is_a_non_retryable_application_error_that_fails_the_workflow() 
     assert (refusal.endpoint, refusal.namespace) == ("billing", "bonfire-test-pipeline")
 
 
-def test_nexus_client_refuses_before_any_call_into_temporalio() -> None:
-    # temporalio raises ValueError for a class with no service definition. The refusal
-    # must win: if Bonfire's check ran second, this would be Temporal's ValueError.
-    with pytest.raises(EndpointNotDeclaredError):
+def test_nexus_client_refuses_before_any_call_into_temporalio(
+    unreachable_temporal: None,
+) -> None:
+    # The endpoint check comes first, so an undeclared endpoint names the endpoint even
+    # when the service has no definition either.
+    with pytest.raises(EndpointNotDeclaredError) as info:
         nexus_client(_pipeline(DECLARED), NotAService, "billing")
+    assert info.value.endpoint == "billing", repr(info.value.endpoint)
 
 
-def test_nexus_client_with_declared_endpoint_reaches_temporalio() -> None:
-    with pytest.raises(ValueError) as info:
+def test_a_class_with_no_service_definition_is_refused_as_a_mismatch_before_temporalio(
+    unreachable_temporal: None,
+) -> None:
+    with pytest.raises(_mismatch_error()) as info:
         nexus_client(_pipeline(DECLARED), NotAService, "code-graph")
-    assert not isinstance(info.value, EndpointNotDeclaredError), info.value
+    refusal = info.value
+    assert (refusal.endpoint, refusal.declared) == ("code-graph", "CodeGraph"), (
+        f"the refusal must name the endpoint and its declared service; it names "
+        f"{(refusal.endpoint, refusal.declared)!r}"
+    )
+    qualname = NotAService.__qualname__
+    assert qualname in refusal.asked, (
+        f"the refusal's asked must describe the class it was given, {qualname!r}; "
+        f"it is {refusal.asked!r}"
+    )
+    assert isinstance(refusal, ApplicationError), (
+        "a class with no definition must be refused as an ApplicationError, not Temporal's "
+        f"ValueError; its bases are {[c.__name__ for c in type(refusal).__mro__]}"
+    )
+    assert refusal.non_retryable is True, (
+        "the refusal of a class with no definition must be non_retryable=True, or a workflow "
+        "retries the task until its timeout"
+    )
+    assert refusal.type == "EndpointContractMismatchError", refusal.type
 
 
 def test_nexus_client_with_declared_endpoint_returns_temporal_nexus_client() -> None:
@@ -253,6 +277,49 @@ def test_declared_contract_through_its_own_endpoint_reaches_temporalio(
     monkeypatch.setattr(nexus.temporalio.workflow, "create_nexus_client", _create)
     assert nexus_client(_pipeline(BOTH), service, endpoint) is sentinel
     assert calls == [(service, endpoint)]
+
+
+# Temporal also takes the service as a plain name, which has no definition to read.
+
+
+@pytest.mark.parametrize("endpoints", [DECLARED, BOTH], ids=["declared", "both"])
+@pytest.mark.parametrize("asked", ["billing-ledger", "codegraph", " CodeGraph", "CodeGraph "])
+def test_a_service_name_the_endpoint_is_not_declared_for_is_refused(
+    unreachable_temporal: None, endpoints: Mapping[str, str], asked: str
+) -> None:
+    with pytest.raises(_mismatch_error()) as info:
+        nexus_client(_pipeline(endpoints), asked, "code-graph")
+    refusal = info.value
+    named = (refusal.endpoint, refusal.declared, refusal.asked)
+    assert named == ("code-graph", "CodeGraph", asked), (
+        "a str service must be compared as given against the endpoint's declared name; the "
+        f"refusal names {named!r}"
+    )
+    assert "CodeGraph" in refusal.message and repr(asked) in refusal.message, (
+        "the refusal must name both the declared service and the asked one; "
+        f"it says {refusal.message!r}"
+    )
+
+
+@pytest.mark.parametrize(("name", "endpoint"), [(CODE_GRAPH, "code-graph"), (BILLING, "billing")])
+def test_the_declared_service_name_reaches_temporalio_unchanged(
+    monkeypatch: pytest.MonkeyPatch, name: str, endpoint: str
+) -> None:
+    sentinel = object()
+    calls: list[tuple[object, str]] = []
+
+    def _create(*, service: object, endpoint: str) -> object:
+        calls.append((service, endpoint))
+        return sentinel
+
+    monkeypatch.setattr(nexus.temporalio.workflow, "create_nexus_client", _create)
+    assert nexus_client(_pipeline(BOTH), name, endpoint) is sentinel, (
+        "nexus_client must return what create_nexus_client returned"
+    )
+    assert calls == [(name, endpoint)] and type(calls[0][0]) is str, (
+        "the declared name must reach create_nexus_client as the same str; "
+        f"the calls were {calls!r}"
+    )
 
 
 @pytest.mark.parametrize("spaced", [" code-graph", "code-graph ", "\tcode-graph\n", "", " "])

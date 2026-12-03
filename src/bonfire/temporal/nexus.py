@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any, overload
+
 import nexusrpc
 import temporalio.workflow
 from temporalio.exceptions import ApplicationError
@@ -46,17 +48,41 @@ class EndpointContractMismatchError(ApplicationError):
         self.asked = asked
 
 
+def _asked_name(service: object, endpoint: str, declared: str) -> str:
+    """The service name being asked for, or a refusal when there is none to compare."""
+    if isinstance(service, str):
+        return service
+    definition = nexusrpc.get_service_definition(service)
+    if definition is None:
+        described = getattr(service, "__qualname__", type(service).__qualname__)
+        raise EndpointContractMismatchError(
+            endpoint, declared, f"{described} (no Nexus service definition)"
+        )
+    return definition.name
+
+
+@overload
 def nexus_client[S](
     topology: PipelineTopology, service: type[S], endpoint: str
-) -> temporalio.workflow.NexusClient[S]:
+) -> temporalio.workflow.NexusClient[S]: ...
+
+
+@overload
+def nexus_client(
+    topology: PipelineTopology, service: str, endpoint: str
+) -> temporalio.workflow.NexusClient[Any]: ...
+
+
+def nexus_client(topology: PipelineTopology, service: Any, endpoint: str) -> Any:
     """Return a Nexus client for a declared endpoint; call inside a workflow.
 
-    The service's Nexus definition name must match the one the endpoint is declared for.
+    A service may be given as its contract class or its name, and anything with
+    neither is refused. The name must match the one the endpoint is declared for.
     """
     if endpoint not in topology.endpoints:
         raise EndpointNotDeclaredError(endpoint, topology.namespace)
     declared = topology.endpoints[endpoint]
-    definition = nexusrpc.get_service_definition(service)
-    if definition is not None and definition.name != declared:
-        raise EndpointContractMismatchError(endpoint, declared, definition.name)
+    asked = _asked_name(service, endpoint, declared)
+    if asked != declared:
+        raise EndpointContractMismatchError(endpoint, declared, asked)
     return temporalio.workflow.create_nexus_client(service=service, endpoint=endpoint)

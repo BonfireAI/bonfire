@@ -72,6 +72,7 @@ ENDPOINT = f"{PREFIX}-code-graph"
 UNDECLARED_ENDPOINT = f"{PREFIX}-undeclared"
 SERVICE_QUEUE = f"{PREFIX}-code-graph"
 CALLER_QUEUE = f"{PREFIX}-pipeline-caller"
+CODE_GRAPH = nexusrpc.get_service_definition(CodeGraph).name
 
 pytestmark = [
     pytest.mark.live,
@@ -210,7 +211,7 @@ async def call() -> AsyncIterator[CallRecord]:
             restrictions=SandboxRestrictions.default.with_passthrough_modules("pytest")
         ),
     )
-    topology = PipelineTopology(namespace=PIPELINE_NS, endpoints=frozenset({ENDPOINT}))
+    topology = PipelineTopology(namespace=PIPELINE_NS, endpoints={ENDPOINT: CODE_GRAPH})
     async with handler_worker, caller_worker:
         workflow_id = f"{PREFIX}-nexus-call-{uuid.uuid4().hex}"
         handle = await pipeline.start_workflow(
@@ -263,7 +264,7 @@ async def test_undeclared_endpoint_fails_the_workflow_with_the_typed_refusal(
     call: CallRecord,
 ) -> None:
     # The fixture's workers stay up while the test runs, so this run uses the caller worker.
-    topology = PipelineTopology(namespace=PIPELINE_NS, endpoints=frozenset({ENDPOINT}))
+    topology = PipelineTopology(namespace=PIPELINE_NS, endpoints={ENDPOINT: CODE_GRAPH})
     assert UNDECLARED_ENDPOINT not in topology.endpoints
     started = time.monotonic()
     with pytest.raises(WorkflowFailureError) as info:

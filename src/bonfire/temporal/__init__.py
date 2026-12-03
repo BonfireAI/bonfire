@@ -8,11 +8,16 @@ from __future__ import annotations
 from temporalio.contrib.pydantic import pydantic_data_converter as data_converter
 
 from bonfire.temporal.contracts import CodeGraph, LookupSymbolInput, LookupSymbolOutput
-from bonfire.temporal.nexus import EndpointNotDeclaredError, nexus_client
+from bonfire.temporal.nexus import (
+    EndpointContractMismatchError,
+    EndpointNotDeclaredError,
+    nexus_client,
+)
 from bonfire.temporal.topology import PipelineTopology
 
 __all__ = [
     "CodeGraph",
+    "EndpointContractMismatchError",
     "EndpointNotDeclaredError",
     "LookupSymbolInput",
     "LookupSymbolOutput",

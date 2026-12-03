@@ -15,6 +15,7 @@ through the helper; a runner that routes every call through it is a later step.
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 import nexusrpc
@@ -42,8 +43,45 @@ class NotAService:
     """A class with no Nexus service definition; ``temporalio`` refuses it with ValueError."""
 
 
-def _pipeline(*endpoints: str) -> PipelineTopology:
-    return PipelineTopology(namespace="bonfire-test-pipeline", endpoints=frozenset(endpoints))
+@nexusrpc.service(name="billing-ledger")
+class Billing:
+    """An unrelated contract. Its Nexus name is not its class name, so a helper that
+    compared ``__name__`` instead of the service definition's name would be caught."""
+
+    charge: nexusrpc.Operation[LookupSymbolInput, LookupSymbolOutput]
+
+
+CODE_GRAPH = nexusrpc.get_service_definition(CodeGraph).name
+BILLING = nexusrpc.get_service_definition(Billing).name
+DECLARED = {"code-graph": CODE_GRAPH}
+# Both contracts declared, so a helper that only asked "is this service declared anywhere"
+# would let Billing through code-graph; the check must be per endpoint.
+BOTH = {"code-graph": CODE_GRAPH, "billing": BILLING}
+
+
+def _pipeline(endpoints: Mapping[str, str]) -> PipelineTopology:
+    return PipelineTopology(namespace="bonfire-test-pipeline", endpoints=endpoints)
+
+
+def _mismatch_error() -> type:
+    # Looked up per test so a missing export reds these tests, not the whole module.
+    error = getattr(bonfire.temporal, "EndpointContractMismatchError", None)
+    if error is None:
+        pytest.fail("bonfire.temporal does not export EndpointContractMismatchError")
+    return error
+
+
+@pytest.fixture
+def unreachable_temporal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if the helper reaches Temporal; patched where nexus.py resolves it."""
+
+    def _reached(**kwargs: object) -> None:
+        pytest.fail(
+            f"nexus_client reached temporalio.workflow.create_nexus_client with {kwargs!r}; "
+            "the refusal must come before any call into Temporal"
+        )
+
+    monkeypatch.setattr(nexus.temporalio.workflow, "create_nexus_client", _reached)
 
 
 # The contract.
@@ -92,13 +130,37 @@ def test_topology_refuses_blank_namespace(blank: str) -> None:
 
 
 def test_topology_declares_no_endpoints_by_default() -> None:
-    assert PipelineTopology(namespace="bonfire-test-pipeline").endpoints == frozenset()
+    assert PipelineTopology(namespace="bonfire-test-pipeline").endpoints == {}
 
 
 def test_topology_is_frozen() -> None:
-    model = _pipeline("code-graph")
+    model = _pipeline(DECLARED)
     with pytest.raises(ValidationError):
         model.namespace = "elsewhere"
+
+
+def test_topology_maps_each_endpoint_to_its_service_name_stripped() -> None:
+    model = _pipeline({" code-graph ": " CodeGraph ", "billing\t": "\nbilling-ledger"})
+    assert model.endpoints == {"code-graph": "CodeGraph", "billing": "billing-ledger"}
+
+
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        {"": "CodeGraph"},
+        {"   ": "CodeGraph"},
+        {"code-graph": ""},
+        {"code-graph": " \t"},
+        {"code-graph": "CodeGraph", "": "billing-ledger"},
+    ],
+    ids=["empty-endpoint", "blank-endpoint", "empty-service", "blank-service", "one-of-two"],
+)
+def test_topology_refuses_an_empty_endpoint_or_service_name(endpoints: dict[str, str]) -> None:
+    with pytest.raises(ValidationError) as info:
+        _pipeline(endpoints)
+    # A refusal of the mapping's shape would make this pass with no name ever checked.
+    shape = [e for e in info.value.errors() if e["type"] in {"dict_type", "frozen_set_type"}]
+    assert not shape, f"the mapping shape was refused, not the empty name: {shape}"
 
 
 # The call helper: Bonfire's wall, since the server has none.
@@ -106,7 +168,7 @@ def test_topology_is_frozen() -> None:
 
 def test_nexus_client_refuses_endpoint_the_topology_does_not_name() -> None:
     with pytest.raises(EndpointNotDeclaredError) as info:
-        nexus_client(_pipeline("code-graph"), CodeGraph, "billing")
+        nexus_client(_pipeline(DECLARED), CodeGraph, "billing")
     assert (info.value.endpoint, info.value.namespace) == ("billing", "bonfire-test-pipeline")
 
 
@@ -117,7 +179,7 @@ def test_nexus_client_refuses_every_endpoint_when_topology_names_none() -> None:
 
 def test_endpoint_not_declared_error_message_names_endpoint_and_namespace() -> None:
     with pytest.raises(EndpointNotDeclaredError) as info:
-        nexus_client(_pipeline("code-graph"), CodeGraph, "billing")
+        nexus_client(_pipeline(DECLARED), CodeGraph, "billing")
     message = str(info.value)
     assert "billing" in message and "bonfire-test-pipeline" in message, message
 
@@ -126,7 +188,7 @@ def test_refusal_is_a_non_retryable_application_error_that_fails_the_workflow() 
     # Inside a workflow, an exception that is not a FailureError fails the task, which
     # Temporal retries until the execution timeout, instead of failing the workflow.
     with pytest.raises(EndpointNotDeclaredError) as info:
-        nexus_client(_pipeline("code-graph"), CodeGraph, "billing")
+        nexus_client(_pipeline(DECLARED), CodeGraph, "billing")
     refusal = info.value
     assert isinstance(refusal, FailureError), (
         f"EndpointNotDeclaredError must subclass temporalio.exceptions.FailureError; "
@@ -147,18 +209,73 @@ def test_nexus_client_refuses_before_any_call_into_temporalio() -> None:
     # temporalio raises ValueError for a class with no service definition. The refusal
     # must win: if Bonfire's check ran second, this would be Temporal's ValueError.
     with pytest.raises(EndpointNotDeclaredError):
-        nexus_client(_pipeline("code-graph"), NotAService, "billing")
+        nexus_client(_pipeline(DECLARED), NotAService, "billing")
 
 
 def test_nexus_client_with_declared_endpoint_reaches_temporalio() -> None:
     with pytest.raises(ValueError) as info:
-        nexus_client(_pipeline("code-graph"), NotAService, "code-graph")
+        nexus_client(_pipeline(DECLARED), NotAService, "code-graph")
     assert not isinstance(info.value, EndpointNotDeclaredError), info.value
 
 
 def test_nexus_client_with_declared_endpoint_returns_temporal_nexus_client() -> None:
-    client = nexus_client(_pipeline("code-graph"), CodeGraph, "code-graph")
+    client = nexus_client(_pipeline(DECLARED), CodeGraph, "code-graph")
     assert isinstance(client, temporalio.workflow.NexusClient), type(client)
+
+
+# The call helper: an endpoint is tied to the contract it was declared for.
+
+
+def test_nexus_client_refuses_a_service_the_endpoint_is_not_declared_for(
+    unreachable_temporal: None,
+) -> None:
+    with pytest.raises(_mismatch_error()) as info:
+        nexus_client(_pipeline(BOTH), Billing, "code-graph")
+    refusal = info.value
+    assert (refusal.endpoint, refusal.declared, refusal.asked) == (
+        "code-graph",
+        "CodeGraph",
+        "billing-ledger",
+    )
+
+
+@pytest.mark.parametrize(("service", "endpoint"), [(CodeGraph, "code-graph"), (Billing, "billing")])
+def test_declared_contract_through_its_own_endpoint_reaches_temporalio(
+    monkeypatch: pytest.MonkeyPatch, service: type, endpoint: str
+) -> None:
+    sentinel = object()
+    calls: list[tuple[type, str]] = []
+
+    def _create(*, service: type, endpoint: str) -> object:
+        calls.append((service, endpoint))
+        return sentinel
+
+    monkeypatch.setattr(nexus.temporalio.workflow, "create_nexus_client", _create)
+    assert nexus_client(_pipeline(BOTH), service, endpoint) is sentinel
+    assert calls == [(service, endpoint)]
+
+
+@pytest.mark.parametrize("spaced", [" code-graph", "code-graph ", "\tcode-graph\n", "", " "])
+def test_nexus_client_compares_the_endpoint_argument_unstripped(
+    unreachable_temporal: None, spaced: str
+) -> None:
+    with pytest.raises(EndpointNotDeclaredError) as info:
+        nexus_client(_pipeline(DECLARED), CodeGraph, spaced)
+    assert info.value.endpoint == spaced, repr(info.value.endpoint)
+
+
+def test_mismatch_is_a_non_retryable_application_error_that_fails_the_workflow() -> None:
+    with pytest.raises(_mismatch_error()) as info:
+        nexus_client(_pipeline(DECLARED), Billing, "code-graph")
+    refusal = info.value
+    assert isinstance(refusal, ApplicationError), (
+        "EndpointContractMismatchError must subclass temporalio.exceptions.ApplicationError; "
+        f"its bases are {[c.__name__ for c in type(refusal).__mro__]}"
+    )
+    assert refusal.non_retryable is True, "the mismatch must be constructed non_retryable=True"
+    assert refusal.type == "EndpointContractMismatchError", refusal.type
+    expected = "endpoint 'code-graph' is declared for service 'CodeGraph', not 'billing-ledger'"
+    assert refusal.message == expected
 
 
 # The public surface.
@@ -172,6 +289,7 @@ def test_nexus_client_with_declared_endpoint_returns_temporal_nexus_client() -> 
         ("LookupSymbolOutput", contracts),
         ("PipelineTopology", topology),
         ("EndpointNotDeclaredError", nexus),
+        ("EndpointContractMismatchError", nexus),
         ("nexus_client", nexus),
     ],
 )

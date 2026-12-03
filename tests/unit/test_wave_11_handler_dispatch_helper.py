@@ -263,7 +263,9 @@ class TestSageCorrectionBouncesThroughHelper:
     three dispatch events through the injected event bus.
     """
 
-    async def test_handler_emits_dispatch_events_through_bus(self) -> None:
+    async def test_handler_emits_dispatch_events_through_bus(
+        self, correction_repo, knight_edits
+    ) -> None:
         """Wiring an event bus into the handler must cause the helper's
         events to land on it during a correction cycle."""
         from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
@@ -275,15 +277,18 @@ class TestSageCorrectionBouncesThroughHelper:
         # Backend returns a structured backend_result whose cost is non-zero.
         backend_result = MagicMock(spec=Envelope)
         backend_result.cost_usd = 0.55
-        backend_result.metadata = {"correction_commit_sha": "abc1234567890"}
+        backend_result.metadata = {}
         backend_result.result = ""
 
-        backend = AsyncMock()
-        backend.execute = AsyncMock(return_value=backend_result)
+        def _knight_edits_then_replies(envelope: Envelope, *, options: Any) -> Any:
+            knight_edits(correction_repo, "tests/test_mod.py")
+            return backend_result
 
-        # Cherry-pick + pytest re-verify succeed.
+        backend = AsyncMock()
+        backend.execute = AsyncMock(side_effect=_knight_edits_then_replies)
+
+        # The knight's edit is in the tree; pytest re-verify succeeds.
         git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
         pytest_runner = AsyncMock()
         reverify_result = MagicMock()
         reverify_result.returncode = 0
@@ -299,6 +304,7 @@ class TestSageCorrectionBouncesThroughHelper:
             git_workflow=git_workflow,
             pytest_runner=pytest_runner,
             event_bus=bus,
+            repo_path=correction_repo,
         )
 
         stage = StageSpec(
@@ -322,7 +328,9 @@ class TestSageCorrectionBouncesThroughHelper:
             "correction-cycle dispatch."
         )
 
-    async def test_handler_emits_dispatch_failed_on_backend_exception(self) -> None:
+    async def test_handler_emits_dispatch_failed_on_backend_exception(
+        self, correction_repo
+    ) -> None:
         """When the backend raises, DispatchFailed must reach the bus."""
         from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
 
@@ -342,6 +350,7 @@ class TestSageCorrectionBouncesThroughHelper:
             git_workflow=MagicMock(),
             pytest_runner=AsyncMock(),
             event_bus=bus,
+            repo_path=correction_repo,
         )
 
         stage = StageSpec(
@@ -375,19 +384,24 @@ class TestSageOutcomeEnvelopeCarriesCost:
     therefore never counts Sage correction spend.
     """
 
-    async def test_envelope_cost_equals_backend_cost_on_corrected(self) -> None:
+    async def test_envelope_cost_equals_backend_cost_on_corrected(
+        self, correction_repo, knight_edits
+    ) -> None:
         from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
 
         backend_result = MagicMock(spec=Envelope)
         backend_result.cost_usd = 0.91
-        backend_result.metadata = {"correction_commit_sha": "deadbeefcafe"}
+        backend_result.metadata = {}
         backend_result.result = ""
 
+        def _knight_edits_then_replies(envelope: Envelope, *, options: Any) -> Any:
+            knight_edits(correction_repo, "tests/test_mod.py")
+            return backend_result
+
         backend = AsyncMock()
-        backend.execute = AsyncMock(return_value=backend_result)
+        backend.execute = AsyncMock(side_effect=_knight_edits_then_replies)
 
         git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
         pytest_runner = AsyncMock()
         reverify_result = MagicMock()
         reverify_result.returncode = 0
@@ -401,6 +415,7 @@ class TestSageOutcomeEnvelopeCarriesCost:
             classifier=classifier,
             git_workflow=git_workflow,
             pytest_runner=pytest_runner,
+            repo_path=correction_repo,
         )
 
         stage = StageSpec(
@@ -421,44 +436,8 @@ class TestSageOutcomeEnvelopeCarriesCost:
 
 
 # ===========================================================================
-# 5. Audit: no rogue backend.execute() outside the helper + runner
+# 5. The audit of raw backend.execute() sites lives in test_no_raw_backend_execute.py
 # ===========================================================================
-
-
-class TestNoRawBackendExecuteOutsideAllowedSites:
-    """Grep audit: the only ``backend.execute(`` call sites in
-    ``src/bonfire/`` must be inside the helper module
-    (``dispatch/handler_runner.py``) or the runner
-    (``dispatch/runner.py``). Any other site is the bus-parity bug we
-    just closed re-opening.
-    """
-
-    def test_grep_reports_only_allowed_call_sites(self) -> None:
-        from pathlib import Path
-
-        src_root = Path(__file__).resolve().parents[2] / "src" / "bonfire"
-        assert src_root.is_dir(), f"src tree not found at {src_root}"
-
-        allowed = {
-            "dispatch/runner.py",
-            "dispatch/handler_runner.py",
-        }
-
-        offenders: list[str] = []
-        for py in src_root.rglob("*.py"):
-            text = py.read_text()
-            if "backend.execute(" not in text:
-                continue
-            rel = py.relative_to(src_root).as_posix()
-            if rel in allowed:
-                continue
-            offenders.append(rel)
-
-        assert offenders == [], (
-            f"Found raw `backend.execute(` outside the helper / runner: "
-            f"{offenders}. All handler dispatches must route through "
-            f"`bonfire.dispatch.handler_runner.run_handler_dispatch`."
-        )
 
 
 # ===========================================================================

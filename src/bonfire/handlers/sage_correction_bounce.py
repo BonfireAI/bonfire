@@ -9,13 +9,17 @@ and before Bard publishes the PR. It owns three jobs:
 1. Classify the warrior verdict + sage decision log via the pure-function
    :func:`bonfire.verify.classifier.classify_warrior_failure`.
 2. On :attr:`bonfire.verify.ClassifierVerdict.SAGE_UNDER_MARKED`, dispatch
-   a tool-restricted Sage-correction agent (``allowed_tools = frozenset({
-   "Read", "Edit"})``) to over-specify the under-marked xfail decorators.
-3. Cherry-pick the correction commit onto the warrior branch and re-verify
-   pytest. On re-verify pass: ``correction_verdict="corrected"``. On
-   re-verify still-failing: ``correction_verdict="escalated"`` + the
-   escalation flag, and the pipeline proceeds to Wizard with the bounce
-   visible.
+   a tool-restricted correction agent (``allowed_tools = frozenset({
+   "Read", "Edit"})``) as the knight (tester role) to over-specify the
+   under-marked xfail decorators. The sage judges; it never edits.
+3. Compare the tree before and after the dispatch, hold the knight's
+   changed paths to the knight card's ``writes.only`` patterns, hand the
+   passing paths to Bard as ``file_modified`` artifacts (the stage commits
+   nothing), and re-verify pytest. On re-verify pass:
+   ``correction_verdict="corrected"``. On re-verify still-failing, or when
+   no change, a stray path or an unobservable tree stops the hand-on:
+   ``correction_verdict="escalated"`` + the escalation flag and a named
+   reason, and the pipeline proceeds to Wizard with the bounce visible.
 
 Every error path produces a :class:`bonfire.models.envelope.Envelope`
 return value -- the handler NEVER raises (StageHandler protocol contract,
@@ -32,29 +36,43 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bonfire.agent.cards import load_card
 from bonfire.agent.roles import AgentRole
 from bonfire.dispatch.card_ceiling import wrap_backend
 from bonfire.dispatch.handler_runner import run_handler_dispatch
+from bonfire.git.tree_snapshot import (
+    PATHS_HANDED_ON,
+    TREE_UNOBSERVABLE,
+    judge_tree,
+    snapshot_tree,
+)
 from bonfire.handlers.sage_dispatch_options import (
     SAGE_CORRECTION_ALLOWED_TOOLS,
     SageCorrectionDispatchOptions,
 )
 from bonfire.models.envelope import (
     META_CLASSIFIER_VERDICT,
-    META_CORRECTION_BRANCH,
     META_CORRECTION_CYCLES,
     META_CORRECTION_ESCALATED,
+    META_CORRECTION_ESCALATION_REASON,
     META_CORRECTION_SKIPPED_REASON,
+    META_CORRECTION_STRAY_PATHS,
     META_CORRECTION_VERDICT,
     META_REVIEW_VERDICT,
+    Artifact,
     ErrorDetail,
     TaskStatus,
+)
+from bonfire.models.events import CorrectionPathsChecked
+from bonfire.verify.correction_outcome import (
+    CorrectionCycleOutcome,
+    extract_backend_cost,
+    extract_returncode,
+    unobservable,
 )
 
 if TYPE_CHECKING:
@@ -111,55 +129,10 @@ _KNOWN_VERDICTS: frozenset[str] = frozenset(
 
 # Fail-safe error-type literals (never silently pass on unknowns).
 _ERROR_UNKNOWN_VERDICT: str = "UnknownClassifierVerdict"
-_ERROR_CHERRY_PICK_FAILED: str = "cherry_pick_failed"
 _ERROR_CORRECTION_EXHAUSTED: str = "sage_correction_exhausted"
 
 # Default re-verify pytest invocation. Tuple args -- never `shell=True`.
 _DEFAULT_PYTEST_ARGS: tuple[str, ...] = ("pytest",)
-
-# Free-text fallback for ``_extract_commit_sha`` when the backend result
-# does not expose a structured ``metadata["correction_commit_sha"]`` field.
-# Matches ``sha=<hex>``, ``sha: <hex>``, and ``sha <hex>`` for hex runs of
-# 4-40 chars (4 to allow short SHAs in tests, 40 = full git SHA-1).
-_COMMIT_SHA_FALLBACK_RE: re.Pattern[str] = re.compile(
-    r"sha[=\s:]+([a-fA-F0-9]{4,40})",
-)
-
-
-# ---------------------------------------------------------------------------
-# Frozen value types (innovation: type-driven contracts)
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _CorrectionCycleOutcome:
-    """Structured result of a single correction cycle.
-
-    Carried between :py:meth:`SageCorrectionBounceHandler._run_correction_cycle`
-    and the envelope-build path. why: keeping the orchestration result
-    structured (instead of inlining branches in the cycle method) makes
-    every status transition addressable as a single value -- testability
-    via the integration suite improves and the routing logic on the
-    return path stays linear.
-
-    ``cost_usd`` carries the dollars the backend reported through
-    ``backend_result.cost_usd``. Parity fix — without this field,
-    ``_build_envelope_from_cycle_outcome`` returned an envelope with
-    ``cost_usd = 0.0`` regardless of how much Sage actually spent, and
-    the engine's per-iteration cost accumulator
-    (``engine/pipeline.py:565``) under-counted ``PipelineResult.total_cost_usd``
-    by every dollar Sage burned on correction cycles.
-    """
-
-    status: TaskStatus
-    correction_verdict: str = ""
-    cycles: int = 1
-    escalated: bool = False
-    error_type: str = ""
-    error_message: str = ""
-    correction_branch: str = ""
-    cost_usd: float = 0.0
-
 
 # ---------------------------------------------------------------------------
 # Verdict-routing helpers (pure)
@@ -226,7 +199,8 @@ class SageCorrectionBounceHandler:
     Every dependency is optional -- the handler degrades gracefully when
     a dep is absent (skips the correction-cycle, returns COMPLETED with
     a skip reason). The full correction cycle requires ``backend``,
-    ``classifier``, ``git_workflow``, and ``pytest_runner``.
+    ``classifier`` and ``repo_path``; ``pytest_runner`` is needed to
+    confirm the correction, and ``git_workflow`` is accepted but unused.
     """
 
     def __init__(
@@ -492,10 +466,12 @@ class SageCorrectionBounceHandler:
         envelope: Envelope,
         prior_results: dict[str, Any],
         cycles_in: int,
-    ) -> _CorrectionCycleOutcome:
-        """Drive one Sage-correction cycle: dispatch -> cherry-pick -> re-verify.
+    ) -> CorrectionCycleOutcome:
+        """Drive one correction cycle: snapshot -> dispatch -> path check -> re-verify.
 
-        Returns a structured :class:`_CorrectionCycleOutcome` so the
+        The knight makes the correction; the sage judges and never edits.
+
+        Returns a structured :class:`CorrectionCycleOutcome` so the
         envelope-build path stays linear. The cycle increments the
         counter regardless of the outcome (one pipeline run, one cycle
         billed).
@@ -504,25 +480,36 @@ class SageCorrectionBounceHandler:
 
         # Step 1: dispatch backend (if available).
         if self._backend is None:
-            return _CorrectionCycleOutcome(
+            return CorrectionCycleOutcome(
                 status=TaskStatus.COMPLETED,
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
+                escalation_reason="backend_unavailable",
                 error_message="sage_correction_bounce: backend unavailable",
             )
 
         del prior_results  # not yet consumed in cycle body; reserved for future
+
+        # The stage cannot tell what the knight changed without watching the
+        # tree, so it dispatches nothing when it cannot observe it.
+        if self._repo_path is None:
+            return unobservable(cycles_out)
+        repo = self._repo_path
+        before = await snapshot_tree(repo)
+        if before is None:
+            return unobservable(cycles_out)
+
         # Naming the repository root makes the backend judge that directory
         # against the operator's BONFIRE_TRUST_ROOTS, as the composition
         # root does for the dispatched stages; an empty ``cwd`` would be
         # judged as the process directory instead.
         dispatch_options = SageCorrectionDispatchOptions(
             allowed_tools=SAGE_CORRECTION_ALLOWED_TOOLS,
-            role=AgentRole.SYNTHESIZER.value,
+            role=AgentRole.TESTER.value,
             permission_mode="dontAsk",
             correction_mode=True,
-            cwd=str(self._repo_path) if self._repo_path is not None else "",
+            cwd=str(repo),
             max_turns=getattr(self._config, "max_turns", 10),
             max_budget_usd=getattr(self._config, "max_budget_usd", 0.0),
         )
@@ -537,7 +524,7 @@ class SageCorrectionBounceHandler:
             # (the parent pipeline relies on cancellation reaching it).
             raise
         except Exception as exc:  # noqa: BLE001
-            return _CorrectionCycleOutcome(
+            return CorrectionCycleOutcome(
                 status=TaskStatus.FAILED,
                 correction_verdict="escalated",
                 cycles=cycles_out,
@@ -549,42 +536,38 @@ class SageCorrectionBounceHandler:
         # Pull the cost the backend charged so the returned envelope
         # carries it (and the engine accumulator counts it). Without
         # this, the handler swallowed every dollar Sage spent.
-        backend_cost = self._extract_backend_cost(backend_result)
+        backend_cost = extract_backend_cost(backend_result)
 
-        # Step 2: cherry-pick the correction commit.
-        commit_sha = self._extract_commit_sha(backend_result)
-        if commit_sha and self._git_workflow is not None:
-            try:
-                cherry_pick_result = self._git_workflow.cherry_pick(commit_sha)
-                if asyncio.iscoroutine(cherry_pick_result):
-                    await cherry_pick_result
-            except asyncio.CancelledError:
-                raise
-            except RuntimeError as exc:
-                # Cherry-pick failure -> abort + return FAILED. No re-verify.
-                self._safe_cherry_pick_abort()
-                return _CorrectionCycleOutcome(
-                    status=TaskStatus.FAILED,
-                    correction_verdict="escalated",
-                    cycles=cycles_out,
-                    escalated=True,
-                    error_type=_ERROR_CHERRY_PICK_FAILED,
-                    error_message=(f"cherry-pick of {commit_sha[:12]} failed: {exc}"),
-                    correction_branch=commit_sha,
-                    cost_usd=backend_cost,
-                )
+        # Step 2: find what the knight changed, from the tree itself, and hold
+        # it to the knight card's write patterns. The stage commits nothing:
+        # bard stages the paths handed on and makes the one commit.
+        verdict_name, handed_on, stray = await self._check_paths(
+            repo=repo, before=before, envelope=envelope, stage=stage
+        )
+        if verdict_name == TREE_UNOBSERVABLE:
+            return unobservable(cycles_out, backend_cost)
+        if verdict_name != PATHS_HANDED_ON:
+            return CorrectionCycleOutcome(
+                status=TaskStatus.COMPLETED,
+                correction_verdict="escalated",
+                cycles=cycles_out,
+                escalated=True,
+                escalation_reason=verdict_name,
+                stray_paths=tuple(stray),
+                cost_usd=backend_cost,
+            )
 
         # Step 3: re-verify pytest. why: pull pytest args from prior
         # warrior result if structured; else fall back to the bare
         # invocation. NEVER `shell=True`, ALWAYS tuple args.
         if self._pytest_runner is None:
             # No re-verify possible -> escalate (we cannot confirm correction).
-            return _CorrectionCycleOutcome(
+            return CorrectionCycleOutcome(
                 status=TaskStatus.COMPLETED,
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
-                correction_branch=commit_sha,
+                escalation_reason="no_rerun",
                 cost_usd=backend_cost,
             )
 
@@ -593,36 +576,64 @@ class SageCorrectionBounceHandler:
         except asyncio.CancelledError:
             raise
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            return _CorrectionCycleOutcome(
+            return CorrectionCycleOutcome(
                 status=TaskStatus.FAILED,
                 correction_verdict="escalated",
                 cycles=cycles_out,
                 escalated=True,
                 error_type=type(exc).__name__,
                 error_message=f"re-verify pytest failed: {exc}",
-                correction_branch=commit_sha,
                 cost_usd=backend_cost,
             )
 
-        returncode = self._extract_returncode(reverify_result)
+        returncode = extract_returncode(reverify_result)
         if returncode == 0:
-            return _CorrectionCycleOutcome(
+            return CorrectionCycleOutcome(
                 status=TaskStatus.COMPLETED,
                 correction_verdict="corrected",
                 cycles=cycles_out,
                 escalated=False,
-                correction_branch=commit_sha,
+                handed_on=tuple(handed_on),
                 cost_usd=backend_cost,
             )
 
-        return _CorrectionCycleOutcome(
+        return CorrectionCycleOutcome(
             status=TaskStatus.COMPLETED,
             correction_verdict="escalated",
             cycles=cycles_out,
             escalated=True,
-            correction_branch=commit_sha,
+            escalation_reason="rerun_red",
             cost_usd=backend_cost,
         )
+
+    async def _check_paths(
+        self,
+        *,
+        repo: Path,
+        before: dict[str, str | None],
+        envelope: Envelope,
+        stage: StageSpec,
+    ) -> tuple[str, list[str], list[str]]:
+        """Snapshot again, compare, apply the wall, and announce the result.
+
+        Returns ``(verdict, handed_on, stray)``; the verdict is one of the
+        ``bonfire.git.tree_snapshot`` outcomes. The wall patterns are the
+        knight card's ``writes.only``, read here and never copied.
+        """
+        patterns = load_card("knight").writes.only
+        verdict, handed_on, stray = await judge_tree(repo, before, patterns)
+        if self._event_bus is not None:
+            await self._event_bus.emit(
+                CorrectionPathsChecked(
+                    session_id=envelope.envelope_id,
+                    sequence=0,
+                    stage_name=stage.name,
+                    verdict=verdict,
+                    handed_on=handed_on,
+                    stray=stray,
+                )
+            )
+        return verdict, handed_on, stray
 
     # -- backend / runner adapters ----------------------------------------
 
@@ -678,94 +689,6 @@ class SageCorrectionBounceHandler:
         if asyncio.iscoroutine(result):
             return await result
         return result
-
-    @staticmethod
-    def _extract_commit_sha(backend_result: Any) -> str:
-        """Pull a commit SHA out of the backend result (mock-tolerant).
-
-        Two-tier extraction:
-          1. Structured first: ``metadata["correction_commit_sha"]`` --
-             this is the protocol-conformant backend's contract.
-          2. Free-text fallback: ``sha=<hex>`` regex against
-             ``backend_result.result`` -- catches backends that return a
-             plain string blob without metadata (tolerant to backends that
-             do not yet implement the structured envelope).
-
-        Returns ``""`` when no SHA is recoverable.
-        """
-        # Tier 1: structured metadata (protocol-conformant backend).
-        metadata = getattr(backend_result, "metadata", None)
-        if isinstance(metadata, dict):
-            sha = metadata.get("correction_commit_sha", "")
-            if isinstance(sha, str) and sha:
-                return sha
-        # Tier 2: free-text fallback. Match ``sha=<hex>`` (also tolerates
-        # ``sha: <hex>`` and ``sha <hex>``) against the result blob.
-        result_text = getattr(backend_result, "result", "") or ""
-        if isinstance(result_text, str) and result_text:
-            match = _COMMIT_SHA_FALLBACK_RE.search(result_text)
-            if match is not None:
-                return match.group(1)
-        return ""
-
-    @staticmethod
-    def _extract_backend_cost(backend_result: Any) -> float:
-        """Pull a ``cost_usd`` out of the backend result (mock-tolerant).
-
-        The protocol-conformant backend returns an :class:`Envelope`
-        with ``cost_usd`` populated; mock-based tests sometimes return
-        a ``MagicMock`` whose ``cost_usd`` attribute is itself a
-        ``MagicMock`` (truthy but not coercible to ``float``). Degrade
-        to ``0.0`` on shape mismatch so the cycle outcome envelope's
-        cost stays valid (``Envelope.cost_usd`` field validator
-        rejects negative + non-numeric values).
-        """
-        raw = getattr(backend_result, "cost_usd", None)
-        if raw is None:
-            return 0.0
-        try:
-            value = float(raw)
-        except (ValueError, TypeError):
-            return 0.0
-        if value < 0:
-            return 0.0
-        return value
-
-    @staticmethod
-    def _extract_returncode(reverify_result: Any) -> int:
-        """Pull a returncode out of the pytest-runner result (mock-tolerant).
-
-        Returns ``0`` on green, ``1`` on red, or ``-1`` on shape mismatch.
-        Mock-tolerant: ``MagicMock.returncode`` is itself a MagicMock; we
-        coerce via ``int(...)`` and degrade to ``-1`` on failure.
-        """
-        rc = getattr(reverify_result, "returncode", None)
-        if rc is None:
-            return -1
-        try:
-            return int(rc)
-        except (ValueError, TypeError):
-            return -1
-
-    def _safe_cherry_pick_abort(self) -> None:
-        """Best-effort ``git cherry-pick --abort`` on failure path.
-
-        Idempotency mitigation: a failed cherry-pick
-        leaves the working tree in MERGING state. Abort BEFORE returning
-        FAILED so the next pipeline run starts clean.
-        """
-        if self._git_workflow is None:
-            return
-        abort = getattr(self._git_workflow, "cherry_pick_abort", None)
-        if abort is None:
-            return
-        with contextlib.suppress(Exception):
-            result = abort()
-            if asyncio.iscoroutine(result):
-                # Schedule + forget; we are in the failure path so we
-                # cannot await without changing this fn's signature.
-                # The composition root wires a synchronous helper.
-                logger.debug("sage_correction_bounce.abort_returned_coroutine")
 
     # -- envelope builders -------------------------------------------------
 
@@ -838,10 +761,10 @@ class SageCorrectionBounceHandler:
         *,
         envelope: Envelope,
         stage: StageSpec,
-        outcome: _CorrectionCycleOutcome,
+        outcome: CorrectionCycleOutcome,
         classifier_verdict: str,
     ) -> Envelope:
-        """Translate a :class:`_CorrectionCycleOutcome` into an Envelope.
+        """Translate a :class:`CorrectionCycleOutcome` into an Envelope.
 
         Stamps ``outcome.cost_usd`` onto the returned envelope so the
         engine's per-iteration cost accumulator
@@ -859,8 +782,19 @@ class SageCorrectionBounceHandler:
         }
         if outcome.escalated:
             new_metadata[META_CORRECTION_ESCALATED] = True
-        if outcome.correction_branch:
-            new_metadata[META_CORRECTION_BRANCH] = outcome.correction_branch
+        if outcome.escalation_reason:
+            new_metadata[META_CORRECTION_ESCALATION_REASON] = outcome.escalation_reason
+        if outcome.stray_paths:
+            new_metadata[META_CORRECTION_STRAY_PATHS] = sorted(outcome.stray_paths)
+        listed = {a.name for a in envelope.artifacts}
+        artifacts = [
+            *envelope.artifacts,
+            *(
+                Artifact(name=path, content="", artifact_type="file_modified")
+                for path in outcome.handed_on
+                if path not in listed
+            ),
+        ]
 
         if outcome.status == TaskStatus.FAILED:
             return envelope.model_copy(
@@ -888,6 +822,7 @@ class SageCorrectionBounceHandler:
                 "status": TaskStatus.COMPLETED,
                 "result": result_text,
                 "cost_usd": outcome.cost_usd,
+                "artifacts": artifacts,
             },
         )
 

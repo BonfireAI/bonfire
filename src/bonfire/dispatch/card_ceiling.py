@@ -23,13 +23,9 @@ if TYPE_CHECKING:
 
 __all__ = ["PENDING_RULING", "CardCeilingBackend", "load_card", "wrap_backend"]
 
-# (card role, tool) -> the reason the tool is kept past the card until a decision lands.
-PENDING_RULING: dict[tuple[str, str], str] = {
-    ("sage", "Edit"): (
-        "the sage correction stage edits what it judges; "
-        "kept pending a decision on whether a judge may edit"
-    ),
-}
+# (card role, tool) -> the reason a tool is kept past the card. Empty: no stage keeps a tool
+# past its card; a new entry needs the test that pins the empty map changed with it.
+PENDING_RULING: dict[tuple[str, str], str] = {}
 
 
 def _card_role(role: str) -> str | None:

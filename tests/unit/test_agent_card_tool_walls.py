@@ -6,17 +6,16 @@
 Each wall is proven on what ``CardCeilingBackend.execute`` hands the inner backend when
 the dispatch asks for every tool known, under the card role and under a generic role
 that maps to it. ``PENDING_RULING`` is part of what the ceiling grants, so a tool it
-keeps past a card cannot be claimed as a wall; the sage's Edit is kept by words until
-its removal lands.
+keeps past a card cannot be claimed as a wall. It keeps nothing, so the sage's missing
+Edit is a wall like the others.
 """
 
 from __future__ import annotations
 
 import asyncio
-import re
 from typing import Any
 
-from bonfire.agent.cards import load_card, load_cards
+from bonfire.agent.cards import load_cards
 from bonfire.dispatch.card_ceiling import PENDING_RULING, CardCeilingBackend
 from bonfire.dispatch.tool_policy import DefaultToolPolicy
 from bonfire.models.envelope import Envelope
@@ -33,8 +32,6 @@ _ALIASES = {
     "sage": ("synthesizer",),
     "bard": ("publisher",),
 }
-
-_EDIT = re.compile(r"\bEdit\b")
 
 
 def _universe() -> list[str]:
@@ -114,6 +111,10 @@ def test_sage_has_no_bash() -> None:
     _assert_absent("sage", "Bash")
 
 
+def test_sage_has_no_edit() -> None:
+    _assert_absent("sage", "Edit")
+
+
 def test_bard_has_no_bash() -> None:
     _assert_absent("bard", "Bash")
 
@@ -121,18 +122,6 @@ def test_bard_has_no_bash() -> None:
 # ---------------------------------------------------------------------------
 # What the cards claim
 # ---------------------------------------------------------------------------
-
-
-def test_sage_edit_is_kept_by_words_until_its_removal_lands() -> None:
-    sage = load_card("sage")
-    rules = (*sage.must, *sage.never)
-    walls = [r.text for r in rules if r.enforced == "wall" and _EDIT.search(r.text)]
-    assert walls == [], (
-        f"sage.md claims a wall that names Edit, but the ceiling still grants the sage Edit "
-        f"through PENDING_RULING: {walls}"
-    )
-    words = [r.text for r in sage.never if r.enforced == "words" and _EDIT.search(r.text)]
-    assert words, "sage.md has no never rule enforced by words that names Edit"
 
 
 def test_every_tools_wall_cites_a_test_in_this_file() -> None:

@@ -53,7 +53,6 @@ try:
 except ImportError:  # pragma: no cover
     _slugify_task = None  # type: ignore[assignment]
 
-from bonfire.agent.roles import AgentRole
 from bonfire.models.config import PipelineConfig
 from bonfire.models.envelope import (
     META_PR_NUMBER,
@@ -62,7 +61,6 @@ from bonfire.models.envelope import (
     TaskStatus,
 )
 from bonfire.models.plan import StageSpec
-from bonfire.naming import ROLE_DISPLAY
 
 # META_BARD_* keys — v0.1 gap. DEFER per D4.
 try:
@@ -111,10 +109,8 @@ _SLUG_HELPER_XFAIL = pytest.mark.xfail(
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
-def bard_stage() -> StageSpec:
-    """Canonical Publisher stage (file-stem: bard)."""
-    return StageSpec(name="bard", agent_name="pr-creator", role="publisher")
+# ``bard_stage`` lives in ``tests/unit/conftest.py``, shared with
+# ``test_bard_generic_vocabulary.py``.
 
 
 @pytest.fixture()
@@ -152,7 +148,7 @@ def empty_envelope() -> Envelope:
 
 @pytest.fixture()
 def handler(git_workflow: AsyncMock, github_client) -> Any:
-    return BardHandler(git_workflow=git_workflow, github_client=github_client)
+    return _bard(git_workflow=git_workflow, github_client=github_client)
 
 
 def _make_envelope(task: str, artifacts: list[Artifact] | None = None) -> Envelope:
@@ -161,74 +157,17 @@ def _make_envelope(task: str, artifacts: list[Artifact] | None = None) -> Envelo
     return Envelope(task=task, artifacts=artifacts)
 
 
+def _bard(**kwargs: Any) -> Any:
+    """A BardHandler with a bus, which it requires; a test may pass its own."""
+    from bonfire.events.bus import EventBus
+
+    kwargs.setdefault("event_bus", EventBus())
+    return BardHandler(**kwargs)
+
+
 # ---------------------------------------------------------------------------
-# GENERIC-VOCABULARY DISCIPLINE (D2, D3)
+# GENERIC-VOCABULARY DISCIPLINE (D2, D3) lives in test_bard_generic_vocabulary.py
 # ---------------------------------------------------------------------------
-
-
-class TestGenericVocabularyDiscipline:
-    """D2: module exposes ROLE=AgentRole.PUBLISHER; D3: no gamified literals."""
-
-    def test_module_exposes_role_constant_bound_to_publisher(self) -> None:
-        """D2: ``bard.ROLE is AgentRole.PUBLISHER``."""
-        import bonfire.handlers.bard as bard_mod
-
-        assert hasattr(bard_mod, "ROLE"), (
-            "bard.py must expose a module-level ROLE constant for generic-vocab "
-            "discipline; display translation is the display layer's job."
-        )
-        assert bard_mod.ROLE is AgentRole.PUBLISHER
-        assert isinstance(bard_mod.ROLE, AgentRole)
-
-    def test_role_constant_value_is_publisher_string(self) -> None:
-        """StrEnum value equality: ROLE == 'publisher'."""
-        import bonfire.handlers.bard as bard_mod
-
-        assert bard_mod.ROLE == "publisher"
-
-    def test_handler_class_docstring_cites_generic_role(self) -> None:
-        """BardHandler.__doc__ must cite 'publisher'."""
-        assert BardHandler.__doc__ is not None
-        assert "publisher" in BardHandler.__doc__.lower()
-
-    def test_handler_module_docstring_cites_generic_role(self) -> None:
-        import bonfire.handlers.bard as bard_mod
-
-        assert bard_mod.__doc__ is not None
-        assert "publisher" in bard_mod.__doc__.lower()
-
-    def test_role_in_display_map_translates_to_bard(self) -> None:
-        """ROLE_DISPLAY['publisher'].gamified == 'Bard'."""
-        assert ROLE_DISPLAY["publisher"].gamified == "Bard"
-        assert ROLE_DISPLAY["publisher"].professional == "Publish Agent"
-
-    def test_handler_source_does_not_hardcode_gamified_display(self) -> None:
-        """D3: no ``"Bard"`` string literal in code body (docstrings exempt)."""
-        import bonfire.handlers.bard as bard_mod
-
-        src = Path(bard_mod.__file__).read_text()
-        lines = src.splitlines()
-        offenders: list[tuple[int, str]] = []
-        in_docstring = False
-        for idx, line in enumerate(lines, start=1):
-            stripped = line.strip()
-            if stripped.startswith('"""') or stripped.endswith('"""'):
-                in_docstring = not in_docstring
-                continue
-            if in_docstring or stripped.startswith("#"):
-                continue
-            if '"Bard"' in line or "'Bard'" in line:
-                offenders.append((idx, line))
-        assert not offenders, (
-            f"BardHandler source must not hardcode the gamified display 'Bard' "
-            f"in code -- use ROLE_DISPLAY[ROLE].gamified. Offenders: {offenders}"
-        )
-
-    def test_role_constant_matches_stage_spec_role_field(self, bard_stage: StageSpec) -> None:
-        """Integration: stage.role == handler module ROLE."""
-        import bonfire.handlers.bard as bard_mod
-
-        assert bard_stage.role == bard_mod.ROLE
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +251,7 @@ class TestHappyPath:
         git_workflow.commit = _track_commit
         git_workflow.push = _track_push
 
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         await handler.handle(bard_stage, artifacts_envelope, {})
 
         assert call_log == ["rev_parse", "create_branch", "commit", "push"]
@@ -387,7 +326,7 @@ class TestEmptyArtifactsShortCircuit:
         github_client,
     ) -> None:
         """Upstream metadata keys survive into the FAILED envelope."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = Envelope(
             task="noop",
             metadata={"ticket_ref": "REF-999", "upstream_note": "hi"},
@@ -441,7 +380,7 @@ class TestArtifactFiltering:
         github_client,
     ) -> None:
         """Only file_written/file_modified survive filtering."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope(
             "mix",
             artifacts=[
@@ -466,7 +405,7 @@ class TestArtifactFiltering:
         github_client,
     ) -> None:
         """Zero survivors after filtering -> empty_artifacts."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope(
             "filtered",
             artifacts=[
@@ -492,7 +431,7 @@ class TestArtifactFiltering:
         github_client,
     ) -> None:
         """Artifact order preserved through filtering."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope(
             "ordered",
             artifacts=[
@@ -513,7 +452,7 @@ class TestArtifactFiltering:
         github_client,
     ) -> None:
         """No dedup — duplicates reach commit (git add is idempotent)."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope(
             "dupes",
             artifacts=[
@@ -723,8 +662,8 @@ class TestSlugifyTask:
             wf.push = AsyncMock(return_value=None)
             return wf
 
-        h_one = BardHandler(git_workflow=_mk_wf(), github_client=github_client)
-        h_two = BardHandler(git_workflow=_mk_wf(), github_client=github_client)
+        h_one = _bard(git_workflow=_mk_wf(), github_client=github_client)
+        h_two = _bard(git_workflow=_mk_wf(), github_client=github_client)
         await h_one.handle(bard_stage, env_one, {})
         await h_two.handle(bard_stage, env_two, {})
 
@@ -769,7 +708,7 @@ class TestPhantomCommitDetection:
         wf.commit = AsyncMock(return_value=phantom)
         wf.push = AsyncMock(return_value=None)
 
-        handler = BardHandler(git_workflow=wf, github_client=github_client)
+        handler = _bard(git_workflow=wf, github_client=github_client)
         result = await handler.handle(bard_stage, artifacts_envelope, {})
         assert result.status is TaskStatus.FAILED
         assert result.error is not None
@@ -792,7 +731,7 @@ class TestPhantomCommitDetection:
         wf.commit = AsyncMock(return_value=phantom)
         wf.push = AsyncMock(return_value=None)
 
-        handler = BardHandler(git_workflow=wf, github_client=github_client)
+        handler = _bard(git_workflow=wf, github_client=github_client)
         result = await handler.handle(bard_stage, artifacts_envelope, {})
         meta = result.metadata
         assert META_BARD_BRANCH in meta
@@ -820,7 +759,7 @@ class TestPhantomCommitDetection:
         wf.commit = AsyncMock(return_value=phantom)
         wf.push = AsyncMock(return_value=None)
 
-        handler = BardHandler(git_workflow=wf, github_client=github_client)
+        handler = _bard(git_workflow=wf, github_client=github_client)
         await handler.handle(bard_stage, artifacts_envelope, {})
         wf.push.assert_not_awaited()
         assert not any(a["type"] == "create_pr" for a in github_client.actions)
@@ -836,7 +775,7 @@ class TestPhantomCommitDetection:
         """staged_files is ``json.dumps(list)`` — string, not a list literal."""
         git_workflow.rev_parse = AsyncMock(return_value="f" * 40)
         git_workflow.commit = AsyncMock(return_value="f" * 40)
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope(
             "phantom",
             artifacts=[Artifact(name="a.py", content="", artifact_type="file_written")],
@@ -872,7 +811,7 @@ class TestBranchCollision:
         wf.commit = AsyncMock(return_value="b" * 40)
         wf.push = AsyncMock(return_value=None)
 
-        handler = BardHandler(git_workflow=wf, github_client=github_client)
+        handler = _bard(git_workflow=wf, github_client=github_client)
         result = await handler.handle(bard_stage, artifacts_envelope, {})
         assert result.status is TaskStatus.FAILED
         assert result.error is not None
@@ -891,7 +830,7 @@ class TestBranchCollision:
         git_workflow.create_branch = AsyncMock(
             side_effect=RuntimeError("fatal: A branch named 'bonfire/bard/x' already exists."),
         )
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope("Implement r")
         result = await handler.handle(bard_stage, envelope, {})
 
@@ -921,7 +860,7 @@ class TestMidPipelineFailures:
     ) -> None:
         """rev_parse raises -> FAILED; no create_branch/commit/push/create_pr."""
         git_workflow.rev_parse = AsyncMock(side_effect=RuntimeError("fatal: unknown revision"))
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope("Implement q")
         result = await handler.handle(bard_stage, envelope, {})
 
@@ -940,7 +879,7 @@ class TestMidPipelineFailures:
     ) -> None:
         """commit() raises -> FAILED; push + create_pr NOT invoked."""
         git_workflow.commit = AsyncMock(side_effect=RuntimeError("fatal: permission denied"))
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope("Implement x")
         result = await handler.handle(bard_stage, envelope, {})
 
@@ -960,7 +899,7 @@ class TestMidPipelineFailures:
     ) -> None:
         """push() raises -> FAILED; partial metadata kept."""
         git_workflow.push = AsyncMock(side_effect=RuntimeError("remote rejected"))
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         envelope = _make_envelope("Implement y")
         result = await handler.handle(bard_stage, envelope, {})
 
@@ -987,7 +926,7 @@ class TestMidPipelineFailures:
             async def create_pr(self, *args: Any, **kwargs: Any) -> Any:
                 raise KeyError("gh api error")
 
-        handler = BardHandler(git_workflow=git_workflow, github_client=ExplodingClient())
+        handler = _bard(git_workflow=git_workflow, github_client=ExplodingClient())
         envelope = _make_envelope("Implement z")
         result = await handler.handle(bard_stage, envelope, {})
 
@@ -1015,7 +954,7 @@ class TestHostileInputSurvival:
         github_client,
     ) -> None:
         """Unicode/special chars in task reach create_pr; branch slug ASCII-only."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         hostile_task = "\U0001f525 !!! hack the forge !!!"
         envelope = _make_envelope(hostile_task)
         result = await handler.handle(bard_stage, envelope, {})
@@ -1041,7 +980,7 @@ class TestConfigThreading:
     ) -> None:
         """``config=`` threaded onto ``self._config``."""
         cfg = PipelineConfig(model="X")
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client, config=cfg)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client, config=cfg)
         assert handler._config is cfg
         assert handler._config.model == "X"
 
@@ -1050,7 +989,7 @@ class TestConfigThreading:
         git_workflow: AsyncMock,
         github_client,
     ) -> None:
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client, config=None)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client, config=None)
         assert handler._config is None
 
     @pytest.mark.asyncio
@@ -1062,7 +1001,7 @@ class TestConfigThreading:
     ) -> None:
         """slug_max_len + suffix_chars are module-scope constants, not config knobs."""
         cfg = PipelineConfig(model="claude-opus-4-7")
-        handler = BardHandler(
+        handler = _bard(
             git_workflow=git_workflow,
             github_client=github_client,
             config=cfg,
@@ -1085,7 +1024,7 @@ class TestConfigThreading:
     ) -> None:
         """config stored but unused; empty path survives exotic values."""
         cfg = PipelineConfig(model="", max_turns=1, max_budget_usd=0.0)
-        handler = BardHandler(
+        handler = _bard(
             git_workflow=git_workflow,
             github_client=github_client,
             config=cfg,
@@ -1133,7 +1072,7 @@ class TestFailedPathEnumIdentity:
         github_client,
     ) -> None:
         """Every FAILED path uses TaskStatus.FAILED enum, not string literal."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         result_empty = await handler.handle(bard_stage, Envelope(task="noop"), {})
         assert result_empty.status is TaskStatus.FAILED
 
@@ -1149,7 +1088,12 @@ class TestFailedPathEnumIdentity:
 
 
 class TestNegativeDriftGuards:
-    """Bard is NOT an LLM caller; no EventBus wiring."""
+    """Bard is NOT an LLM caller. It holds a bus only to announce its commit.
+
+    Every commit is an event, so bard accepts ``event_bus`` and
+    emits ``GitCommitCreated``; it emits nothing else, and no ``Dispatch*`` event,
+    because it calls no model.
+    """
 
     def test_module_does_not_import_execute_with_retry(self) -> None:
         import bonfire.handlers.bard as bard_mod
@@ -1167,15 +1111,36 @@ class TestNegativeDriftGuards:
             "BardHandler must not construct DispatchOptions — it is not an LLM caller."
         )
 
-    def test_handler_has_no_event_bus_attribute(self) -> None:
-        """BardHandler must not hold an _event_bus attribute."""
-        handler = BardHandler(git_workflow=AsyncMock(), github_client=MockGitHubClient())
-        assert not hasattr(handler, "_event_bus")
-
-    def test_init_does_not_accept_event_bus_kwarg(self) -> None:
-        """BardHandler.__init__ signature excludes event_bus."""
+    def test_init_accepts_event_bus_kwarg(self) -> None:
+        """BardHandler.__init__ takes event_bus, so it can announce its commit."""
         sig = inspect.signature(BardHandler.__init__)
-        assert "event_bus" not in sig.parameters
+        assert "event_bus" in sig.parameters
+
+    @pytest.mark.asyncio
+    async def test_bard_emits_only_its_commit_event(
+        self,
+        bard_stage: StageSpec,
+        git_workflow: AsyncMock,
+        github_client,
+    ) -> None:
+        """On a successful handle, every event bard emits is a GitCommitCreated."""
+        from bonfire.models.events import GitCommitCreated
+
+        emitted: list[Any] = []
+
+        class _RecordingBus:
+            async def emit(self, event: Any) -> None:
+                emitted.append(event)
+
+        handler = _bard(
+            git_workflow=git_workflow, github_client=github_client, event_bus=_RecordingBus()
+        )
+        result = await handler.handle(bard_stage, _make_envelope("happy"), {})
+
+        assert result.status is TaskStatus.COMPLETED
+        assert emitted, "bard emitted nothing; its commit must be announced"
+        others = [type(e).__name__ for e in emitted if not isinstance(e, GitCommitCreated)]
+        assert others == [], f"bard calls no model, yet it emitted {others}"
 
     def test_module_does_not_import_event_bus(self) -> None:
         import bonfire.handlers.bard as bard_mod
@@ -1198,7 +1163,7 @@ class TestIdentitySealInvariants:
         github_client,
     ) -> None:
         """Every code path returns an Envelope."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
 
         result_ok = await handler.handle(bard_stage, _make_envelope("happy"), {})
         assert isinstance(result_ok, Envelope)
@@ -1228,7 +1193,7 @@ class TestIdentitySealInvariants:
         git_workflow.create_branch = AsyncMock()
         git_workflow.commit = AsyncMock(return_value="b" * 40)
         git_workflow.push = AsyncMock()
-        handler = BardHandler(git_workflow=git_workflow, github_client=MockGitHubClient())
+        handler = _bard(git_workflow=git_workflow, github_client=MockGitHubClient())
         envelope = _make_envelope("seal")
         original_metadata_snapshot = dict(envelope.metadata)
 
@@ -1249,7 +1214,7 @@ def test_bard_handler_satisfies_stage_handler_protocol(
     """BardHandler instances pass runtime_checkable StageHandler isinstance."""
     from bonfire.protocols import StageHandler
 
-    handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+    handler = _bard(git_workflow=git_workflow, github_client=github_client)
     assert isinstance(handler, StageHandler)
 
 
@@ -1274,7 +1239,7 @@ class TestBaseBranchDefault:
         github_client,
     ) -> None:
         """``BardHandler()`` with no ``base_branch=`` kwarg defaults to ``"main"``."""
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         assert handler._base_branch == "main"
 
     @pytest.mark.asyncio
@@ -1291,7 +1256,7 @@ class TestBaseBranchDefault:
         refactor that drops the default-to-attribute wiring would still trip
         this test.
         """
-        handler = BardHandler(git_workflow=git_workflow, github_client=github_client)
+        handler = _bard(git_workflow=git_workflow, github_client=github_client)
         await handler.handle(bard_stage, artifacts_envelope, {})
         git_workflow.rev_parse.assert_awaited_once_with("main")
 
@@ -1308,7 +1273,7 @@ class TestBaseBranchDefault:
         the ``create_pr`` entry has a ``"base"`` key that must be ``"main"``.
         """
         gh = MockGitHubClient()
-        handler = BardHandler(git_workflow=git_workflow, github_client=gh)
+        handler = _bard(git_workflow=git_workflow, github_client=gh)
         await handler.handle(bard_stage, artifacts_envelope, {})
         create_pr_actions = [a for a in gh.actions if a.get("type") == "create_pr"]
         assert len(create_pr_actions) == 1, (
@@ -1324,7 +1289,7 @@ class TestBaseBranchDefault:
         github_client,
     ) -> None:
         """Repos still on ``master`` can pass ``base_branch="master"`` explicitly."""
-        handler = BardHandler(
+        handler = _bard(
             git_workflow=git_workflow,
             github_client=github_client,
             base_branch="master",
@@ -1337,7 +1302,7 @@ class TestBaseBranchDefault:
         github_client,
     ) -> None:
         """Caller-specified branch name passes through unchanged."""
-        handler = BardHandler(
+        handler = _bard(
             git_workflow=git_workflow,
             github_client=github_client,
             base_branch="release/v2",

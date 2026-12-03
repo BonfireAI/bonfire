@@ -42,6 +42,7 @@ from typing import Any
 import pytest
 
 import bonfire.dispatch.sdk_backend as sdk_backend
+from bonfire.dispatch.card_ceiling import _card_role
 from bonfire.dispatch.sdk_backend import ClaudeSDKBackend
 from bonfire.events.bus import EventBus
 from bonfire.handlers.sage_correction_bounce import SageCorrectionDispatchOptions
@@ -125,6 +126,14 @@ class TestSageDiscipline:
     def test_correction_mode_defaults_true(self) -> None:
         assert SageCorrectionDispatchOptions().correction_mode is True
 
+    def test_the_default_role_reads_the_knights_card(self) -> None:
+        # The correction edits xfail marks in tests; the sage judges and never edits.
+        role = SageCorrectionDispatchOptions().role
+        assert _card_role(role) == "knight", (
+            f"SageCorrectionDispatchOptions dispatches as {role!r}, card {_card_role(role)!r}; "
+            "the correction is the knight's edit, not the sage's"
+        )
+
 
 class TestAgainstTheRealBackend:
     async def test_a_real_dispatch_does_not_raise_attribute_error(
@@ -167,7 +176,7 @@ class TestTheHandlerBuildsThemProperly:
     """The options class carrying a field is worth nothing if the one
     construction site in ``src/`` leaves it at its default."""
 
-    async def test_the_handler_passes_its_repo_path_as_cwd(self, tmp_path: Path) -> None:
+    async def test_the_handler_passes_its_repo_path_as_cwd(self, correction_repo: Path) -> None:
         from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
         from bonfire.models.config import PipelineConfig
         from bonfire.models.plan import StageSpec
@@ -193,7 +202,7 @@ class TestTheHandlerBuildsThemProperly:
             backend=_CapturingBackend(),
             classifier=_Classifier(),
             config=PipelineConfig(max_turns=7, max_budget_usd=1.5),
-            repo_path=tmp_path,
+            repo_path=correction_repo,
         )
         await handler.handle(
             StageSpec(name="sage", agent_name="sage", role="synthesizer"),
@@ -202,7 +211,7 @@ class TestTheHandlerBuildsThemProperly:
         )
 
         assert seen, "the handler never dispatched"
-        assert seen[0].cwd == str(tmp_path), (
+        assert seen[0].cwd == str(correction_repo), (
             "an empty cwd makes the backend trust the target repo's own settings files"
         )
         assert seen[0].max_turns == 7

@@ -441,10 +441,7 @@ def test_only_scout_sage_and_bard_are_create_only(role: str) -> None:
 
 
 def test_the_sage_card_and_the_pending_ruling_agree() -> None:
-    """The sage card is create only, and the engine still keeps the sage correction stage's
-    Edit as a pending allowance. The card claims no Edit wall: Edit is words until its
-    removal lands; the engine question is pending a decision on whether a judge may edit.
-    Neither overrides the other silently."""
+    """The sage card is create only and lists no Edit, and nothing keeps an Edit past it."""
     _require_cards()
     from bonfire.dispatch.card_ceiling import PENDING_RULING
 
@@ -452,10 +449,7 @@ def test_the_sage_card_and_the_pending_ruling_agree() -> None:
     got = getattr(sage.writes, "create_only", "absent")
     assert got is True, f"sage.md writes.create_only is {got!r}, want True"
     assert "Edit" not in sage.tools, f"sage.md tools {sage.tools} hold Edit"
-    assert ("sage", "Edit") in PENDING_RULING, (
-        "PENDING_RULING lost ('sage', 'Edit'); that waits on a decision, not on this card"
-    )
-    assert "pending a decision" in PENDING_RULING[("sage", "Edit")], (
-        f"PENDING_RULING[('sage', 'Edit')] does not say 'pending a decision': "
-        f"{PENDING_RULING[('sage', 'Edit')]!r}"
+    assert PENDING_RULING == {}, (
+        f"PENDING_RULING still holds {sorted(PENDING_RULING)}; no stage keeps a tool past "
+        "the sage card"
     )

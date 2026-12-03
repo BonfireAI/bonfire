@@ -1,4 +1,5 @@
-"""Tests for the card events, CardCeilingApplied and HandsOnChecked.
+"""Tests for the card events, CardCeilingApplied and HandsOnChecked, and the correction
+stage's CorrectionPathsChecked.
 
 They live in bonfire.models.card_events, on the base in bonfire.models.event_base,
 and bonfire.models.events re-exports them so the old import path keeps working.
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from bonfire.models.card_events import CorrectionPathsChecked
 from bonfire.models.events import EVENT_REGISTRY, CardCeilingApplied, HandsOnChecked
 
 # test_events.py builds every registry class from these, so they are the one copy.
@@ -27,6 +29,12 @@ CARD_EVENT_KWARGS: dict[type, dict] = {
         "missing": [],
         "fault": "",
     },
+    CorrectionPathsChecked: {
+        "stage_name": "s",
+        "verdict": "handed_on",
+        "handed_on": ["tests/test_x.py"],
+        "stray": [],
+    },
 }
 
 
@@ -40,6 +48,11 @@ class TestCardEventRegistry:
         cls = EVENT_REGISTRY.get("card.hands_on")
         assert cls is not None, "EVENT_REGISTRY has no 'card.hands_on' entry"
         assert cls.__name__ == "HandsOnChecked"
+
+    def test_registry_maps_correction_paths_to_its_class(self):
+        cls = EVENT_REGISTRY.get("correction.paths")
+        assert cls is not None, "EVENT_REGISTRY has no 'correction.paths' entry"
+        assert cls.__name__ == "CorrectionPathsChecked"
 
 
 def test_card_events_and_base_stay_importable_from_events():

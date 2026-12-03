@@ -221,7 +221,9 @@ META_CLASSIFIER_VERDICT: str = "classifier_verdict"
 META_CORRECTION_BRANCH: str = "correction_branch"
 META_CORRECTION_CYCLES: str = "correction_cycles"
 META_CORRECTION_ESCALATED: str = "correction_escalated"
+META_CORRECTION_ESCALATION_REASON: str = "correction_escalation_reason"
 META_CORRECTION_SKIPPED_REASON: str = "correction_skipped_reason"
+META_CORRECTION_STRAY_PATHS: str = "correction_stray_paths"
 META_CORRECTION_VERDICT: str = "correction_verdict"
 
 

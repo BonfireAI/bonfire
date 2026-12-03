@@ -16,7 +16,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, TypeAdapter
 
-from bonfire.models.card_events import CardCeilingApplied, HandsOnChecked
+from bonfire.models.card_events import CardCeilingApplied, CorrectionPathsChecked, HandsOnChecked
 from bonfire.models.event_base import (  # noqa: F401 - re-exported for existing importers
     _SESSION_ID_RE,
     BonfireEvent,
@@ -353,7 +353,8 @@ BonfireEventUnion = Annotated[
     | AxiomLoaded
     | SecurityDenied
     | CardCeilingApplied
-    | HandsOnChecked,
+    | HandsOnChecked
+    | CorrectionPathsChecked,
     Field(discriminator="event_type"),
 ]
 
@@ -395,4 +396,5 @@ EVENT_REGISTRY: dict[str, type[BonfireEvent]] = {
     "security.denial": SecurityDenied,
     "card.ceiling": CardCeilingApplied,
     "card.hands_on": HandsOnChecked,
+    "correction.paths": CorrectionPathsChecked,
 }

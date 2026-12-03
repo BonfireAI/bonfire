@@ -274,9 +274,9 @@ class TestCorrectionEnvelopeShape:
 
     NB: This class verifies the *contract* shape — that the metadata keys
     exist with the documented values when correction succeeds. The full
-    correction-cycle dispatch + cherry-pick + re-verify orchestration is
-    Knight B's lane (TestSageRerunBackend, TestCherryPickFlow,
-    TestReverifyOrchestration).
+    correction-cycle dispatch + tree snapshot + re-verify orchestration is
+    Knight B's section (TestDispatchToolRestriction, TestPostDispatchVerification);
+    the landing itself is pinned in ``test_correction_lands.py``.
     """
 
     def test_meta_bounce_verdict_constant_importable(self) -> None:
@@ -444,7 +444,8 @@ class TestNeverRaises:
 
     Knight A pins only the *no-raise* property on the public surface;
     detailed exception-source coverage (classifier raise, backend raise,
-    git-cherry-pick raise, pytest-runner raise) is Knight B's lane.
+    pytest-runner raise) is Knight B's section. The stage makes no git call of
+    its own beyond reading its tree, so there is no cherry pick to raise.
     """
 
     async def test_handle_with_minimal_inputs_never_raises(self) -> None:
@@ -668,8 +669,12 @@ def _make_handler(
     pytest_runner: Any = None,
     config: Any = None,
     event_bus: Any = None,
+    repo_path: Any = None,
 ) -> Any:
-    """Construct a `SageCorrectionBounceHandler` with mocked deps (lazy import)."""
+    """Construct a `SageCorrectionBounceHandler` with mocked deps (lazy import).
+
+    With no ``repo_path`` the stage cannot observe its tree and dispatches nothing.
+    """
     from bonfire.handlers.sage_correction_bounce import SageCorrectionBounceHandler
 
     return SageCorrectionBounceHandler(
@@ -682,6 +687,7 @@ def _make_handler(
         pytest_runner=pytest_runner if pytest_runner is not None else AsyncMock(),
         config=config if config is not None else MagicMock(),
         event_bus=event_bus,
+        repo_path=repo_path,
     )
 
 
@@ -788,7 +794,7 @@ class TestDispatchToolRestriction:
     """
 
     @pytest.mark.asyncio
-    async def test_dispatch_options_allowed_tools_is_frozenset(self) -> None:
+    async def test_dispatch_options_allowed_tools_is_frozenset(self, correction_repo) -> None:
         """`allowed_tools` is a `frozenset`, not a `set` (immutability)."""
         backend = AsyncMock()
         classifier = MagicMock()
@@ -796,7 +802,7 @@ class TestDispatchToolRestriction:
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
-        handler = _make_handler(backend=backend, classifier=classifier)
+        handler = _make_handler(backend=backend, classifier=classifier, repo_path=correction_repo)
 
         try:
             await handler.handle(
@@ -812,6 +818,7 @@ class TestDispatchToolRestriction:
         # backend.execute (or .dispatch) was called with DispatchOptions.
         # Locate the DispatchOptions in the call args and assert tools is
         # a frozenset (not a list, not a set, not a tuple).
+        assert backend.execute.called, "with a repository the stage must dispatch the knight"
         if backend.execute.called or backend.dispatch.called:
             mock_call = backend.execute.call_args or backend.dispatch.call_args
             options = None
@@ -837,6 +844,7 @@ class TestDispatchToolRestriction:
     @pytest.mark.asyncio
     async def test_dispatch_options_allowed_tools_contains_read_and_edit(
         self,
+        correction_repo,
     ) -> None:
         """Tool set is exactly `{"Read", "Edit"}` per user-prompt Q4 (b)."""
         backend = AsyncMock()
@@ -845,7 +853,7 @@ class TestDispatchToolRestriction:
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
-        handler = _make_handler(backend=backend, classifier=classifier)
+        handler = _make_handler(backend=backend, classifier=classifier, repo_path=correction_repo)
 
         try:
             await handler.handle(
@@ -856,6 +864,7 @@ class TestDispatchToolRestriction:
         except Exception:  # noqa: BLE001,S110
             pass
 
+        assert backend.execute.called, "with a repository the stage must dispatch the knight"
         if backend.execute.called or backend.dispatch.called:
             mock_call = backend.execute.call_args or backend.dispatch.call_args
             options = None
@@ -871,6 +880,7 @@ class TestDispatchToolRestriction:
     @pytest.mark.asyncio
     async def test_dispatch_options_allowed_tools_excludes_bash_and_write(
         self,
+        correction_repo,
     ) -> None:
         """Sage MUST NOT have `Bash` (cannot break out of correction scope)
         and MUST NOT have `Write` (cannot create new files; only edit
@@ -881,7 +891,7 @@ class TestDispatchToolRestriction:
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
-        handler = _make_handler(backend=backend, classifier=classifier)
+        handler = _make_handler(backend=backend, classifier=classifier, repo_path=correction_repo)
 
         try:
             await handler.handle(
@@ -892,6 +902,7 @@ class TestDispatchToolRestriction:
         except Exception:  # noqa: BLE001,S110
             pass
 
+        assert backend.execute.called, "with a repository the stage must dispatch the knight"
         if backend.execute.called or backend.dispatch.called:
             mock_call = backend.execute.call_args or backend.dispatch.call_args
             options = None
@@ -923,7 +934,7 @@ class TestAttemptCounter:
     Re-verify after correction; if still failing, escalate (do NOT loop)."""
 
     @pytest.mark.asyncio
-    async def test_first_correction_cycle_sets_cycles_to_one(self) -> None:
+    async def test_first_correction_cycle_sets_cycles_to_one(self, correction_repo) -> None:
         """After one correction cycle, envelope metadata records cycles=1
         (parseable as int)."""
         from bonfire.models.envelope import META_CORRECTION_CYCLES
@@ -938,7 +949,7 @@ class TestAttemptCounter:
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
-        handler = _make_handler(backend=backend, classifier=classifier)
+        handler = _make_handler(backend=backend, classifier=classifier, repo_path=correction_repo)
         result = await handler.handle(
             stage=_make_stage(),
             envelope=_make_envelope(),
@@ -1076,8 +1087,18 @@ class TestEscalatePath:
 
 # ---------------------------------------------------------------------------
 # 5. TestPostDispatchVerification
-#    Re-verify subprocess; cherry-pick orchestration; timeout teardown.
+#    The knight changes a test file in the tree; the stage reruns pytest.
 # ---------------------------------------------------------------------------
+
+
+def _edit_then_reply(knight_edits: Any, repo: Any) -> Any:
+    """An ``execute`` side effect that changes the repository's test file, as the knight does."""
+
+    def execute(envelope: Any, *, options: Any) -> Any:
+        knight_edits(repo, "tests/test_mod.py")
+        return envelope.with_result("marks corrected")
+
+    return execute
 
 
 class TestPostDispatchVerification:
@@ -1085,101 +1106,27 @@ class TestPostDispatchVerification:
     timeout: `proc.kill()` THEN `await proc.wait()`).
 
     These tests assert the orchestration shape; full subprocess execution
-    is mocked. The point is the contract: cherry-pick THEN re-verify
-    THEN classify THEN envelope-update."""
+    is mocked. The knight edits the very tree the rerun reads, so nothing is
+    committed or cherry picked: the contract is dispatch THEN snapshot THEN
+    re-verify THEN envelope-update."""
 
     @pytest.mark.asyncio
-    async def test_cherry_pick_invoked_after_successful_dispatch(self) -> None:
-        """After Sage-correction dispatch succeeds, handler invokes
-        `git_workflow.cherry_pick(commit_sha)` exactly once."""
-        backend = AsyncMock()
-        backend.execute.return_value = MagicMock(
-            status="completed",
-            result="correction commit sha=abc123",
-            metadata={"correction_commit_sha": "abc123"},
-        )
-        classifier = MagicMock()
-        classifier.classify.return_value = MagicMock(
-            verdict="sage_under_marked",
-            missing_deps=frozenset({"BON-X"}),
-        )
-        git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
-        pytest_runner = AsyncMock()
-        pytest_runner.run.return_value = MagicMock(returncode=0, stdout="passed", stderr="")
-        handler = _make_handler(
-            backend=backend,
-            classifier=classifier,
-            git_workflow=git_workflow,
-            pytest_runner=pytest_runner,
-        )
-        await handler.handle(
-            stage=_make_stage(),
-            envelope=_make_envelope(),
-            prior_results={"warrior": "1 failed"},
-        )
-        assert git_workflow.cherry_pick.call_count == 1
-
-    @pytest.mark.asyncio
-    async def test_cherry_pick_failure_returns_failed_envelope(self) -> None:
-        """Sage §D-CL.7 #7: cherry-pick failure -> handler returns FAILED
-        with `error.error_type` reflecting the cause; no re-verify
-        attempted (idempotency)."""
-        from bonfire.models.envelope import TaskStatus
-
-        backend = AsyncMock()
-        backend.execute.return_value = MagicMock(
-            status="completed",
-            result="ok",
-            metadata={"correction_commit_sha": "abc123"},
-        )
-        classifier = MagicMock()
-        classifier.classify.return_value = MagicMock(
-            verdict="sage_under_marked",
-            missing_deps=frozenset({"BON-X"}),
-        )
-        git_workflow = MagicMock()
-
-        class _GitCommandError(Exception):
-            pass
-
-        git_workflow.cherry_pick = MagicMock(side_effect=_GitCommandError("conflict"))
-        pytest_runner = AsyncMock()
-        handler = _make_handler(
-            backend=backend,
-            classifier=classifier,
-            git_workflow=git_workflow,
-            pytest_runner=pytest_runner,
-        )
-        result = await handler.handle(
-            stage=_make_stage(),
-            envelope=_make_envelope(),
-            prior_results={"warrior": "1 failed"},
-        )
-        assert result.status == TaskStatus.FAILED
-        # No re-verify attempted after cherry-pick failure.
-        assert pytest_runner.run.call_count == 0
-
-    @pytest.mark.asyncio
-    async def test_reverify_subprocess_uses_tuple_args_never_shell(self) -> None:
+    async def test_reverify_subprocess_uses_tuple_args_never_shell(
+        self, correction_repo, knight_edits
+    ) -> None:
         """Sage §D-CL.7 #9 + user-prompt §CONSTRAINTS: subprocess args
         MUST be `tuple[str, ...]` or `list[str]`; never `shell=True`.
 
         We assert the pytest_runner is invoked with structured args (a
         sequence), never with a single shell-string."""
         backend = AsyncMock()
-        backend.execute.return_value = MagicMock(
-            status="completed",
-            result="ok",
-            metadata={"correction_commit_sha": "abc123"},
-        )
+        backend.execute.side_effect = _edit_then_reply(knight_edits, correction_repo)
         classifier = MagicMock()
         classifier.classify.return_value = MagicMock(
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
         git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
         pytest_runner = AsyncMock()
         pytest_runner.run.return_value = MagicMock(returncode=0, stdout="passed", stderr="")
         handler = _make_handler(
@@ -1187,12 +1134,14 @@ class TestPostDispatchVerification:
             classifier=classifier,
             git_workflow=git_workflow,
             pytest_runner=pytest_runner,
+            repo_path=correction_repo,
         )
         await handler.handle(
             stage=_make_stage(),
             envelope=_make_envelope(),
             prior_results={"warrior": "1 failed"},
         )
+        assert pytest_runner.run.called, "a handed on correction must be re-verified"
         if pytest_runner.run.called:
             call = pytest_runner.run.call_args
             for arg in list(call.args) + list(call.kwargs.values()):
@@ -1208,24 +1157,21 @@ class TestPostDispatchVerification:
                     )
 
     @pytest.mark.asyncio
-    async def test_reverify_pass_marks_envelope_corrected(self) -> None:
-        """After cherry-pick, re-verify pytest passes -> envelope
+    async def test_reverify_pass_marks_envelope_corrected(
+        self, correction_repo, knight_edits
+    ) -> None:
+        """After the knight's edit, re-verify pytest passes -> envelope
         metadata `META_CORRECTION_VERDICT="corrected"`."""
         from bonfire.models.envelope import META_CORRECTION_VERDICT
 
         backend = AsyncMock()
-        backend.execute.return_value = MagicMock(
-            status="completed",
-            result="ok",
-            metadata={"correction_commit_sha": "abc123"},
-        )
+        backend.execute.side_effect = _edit_then_reply(knight_edits, correction_repo)
         classifier = MagicMock()
         classifier.classify.return_value = MagicMock(
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
         git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
         pytest_runner = AsyncMock()
         pytest_runner.run.return_value = MagicMock(returncode=0, stdout="passed", stderr="")
         handler = _make_handler(
@@ -1233,6 +1179,7 @@ class TestPostDispatchVerification:
             classifier=classifier,
             git_workflow=git_workflow,
             pytest_runner=pytest_runner,
+            repo_path=correction_repo,
         )
         result = await handler.handle(
             stage=_make_stage(),
@@ -1242,8 +1189,10 @@ class TestPostDispatchVerification:
         assert result.metadata.get(META_CORRECTION_VERDICT) == "corrected"
 
     @pytest.mark.asyncio
-    async def test_reverify_still_failing_marks_escalated(self) -> None:
-        """After cherry-pick, re-verify still fails -> envelope metadata
+    async def test_reverify_still_failing_marks_escalated(
+        self, correction_repo, knight_edits
+    ) -> None:
+        """After the knight's edit, re-verify still fails -> envelope metadata
         `META_CORRECTION_VERDICT="escalated"` AND
         `META_CORRECTION_ESCALATED=True`."""
         from bonfire.models.envelope import (
@@ -1252,18 +1201,13 @@ class TestPostDispatchVerification:
         )
 
         backend = AsyncMock()
-        backend.execute.return_value = MagicMock(
-            status="completed",
-            result="ok",
-            metadata={"correction_commit_sha": "abc123"},
-        )
+        backend.execute.side_effect = _edit_then_reply(knight_edits, correction_repo)
         classifier = MagicMock()
         classifier.classify.return_value = MagicMock(
             verdict="sage_under_marked",
             missing_deps=frozenset({"BON-X"}),
         )
         git_workflow = MagicMock()
-        git_workflow.cherry_pick = MagicMock(return_value=None)
         pytest_runner = AsyncMock()
         # Re-verify still fails.
         pytest_runner.run.return_value = MagicMock(
@@ -1276,6 +1220,7 @@ class TestPostDispatchVerification:
             classifier=classifier,
             git_workflow=git_workflow,
             pytest_runner=pytest_runner,
+            repo_path=correction_repo,
         )
         result = await handler.handle(
             stage=_make_stage(),

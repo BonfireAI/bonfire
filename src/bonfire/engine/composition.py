@@ -268,6 +268,7 @@ def build_default_handlers(
             github_client=github_client,
             base_branch=base_branch,
             config=config,
+            event_bus=bus,
         ),
         "wizard": WizardHandler(
             github_client=github_client,

@@ -14,10 +14,11 @@ never:
     by: tools
     "on": [agent_tool, engine]
     test: tests/unit/test_agent_card_tool_walls.py::test_sage_has_no_bash
-  - text: >-
-      Change a file with Edit. The correction stage still grants Edit until its
-      removal lands, so this is kept by words alone.
-    enforced: words
+  - text: Change a file with Edit. Your tool list has no Edit.
+    enforced: wall
+    by: tools
+    "on": [agent_tool, engine]
+    test: tests/unit/test_agent_card_tool_walls.py::test_sage_has_no_edit
   - text: Change anything with Write. You hold Write, so this is kept by words alone.
     enforced: words
 tools: [Read, Write, Grep]

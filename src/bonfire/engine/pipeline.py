@@ -645,6 +645,7 @@ class PipelineEngine:
         :mod:`bonfire.engine.advisor`; only the engine-side wiring is
         parked.
         """
+        stage_start = time.monotonic()
         await self._emit(
             StageStarted(
                 session_id=session_id,
@@ -776,7 +777,7 @@ class PipelineEngine:
                         sequence=0,
                         stage_name=spec.name,
                         agent_name=spec.agent_name,
-                        duration_seconds=0.0,
+                        duration_seconds=time.monotonic() - stage_start,
                         cost_usd=final_env.cost_usd,
                     )
                 )

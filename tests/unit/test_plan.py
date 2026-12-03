@@ -138,8 +138,8 @@ class TestStageSpec:
         assert s.model_override is None
         assert s.metadata == {}
 
-    def test_eleven_fields(self):
-        """StageSpec exposes 11 fields on the public contract."""
+    def test_twelve_fields(self):
+        """StageSpec exposes 12 fields on the public contract."""
         expected = {
             "name",
             "agent_name",
@@ -150,6 +150,7 @@ class TestStageSpec:
             "parallel_group",
             "depends_on",
             "max_iterations",
+            "max_bounces",
             "model_override",
             "metadata",
         }

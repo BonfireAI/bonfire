@@ -63,6 +63,31 @@ class _FailThenPassGate:
         return GateResult(gate_name="check", passed=True, severity="info", message="ok")
 
 
+class _OddCallsFailGate:
+    """Fails every odd numbered evaluation: one failure, then a pass, per run."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def evaluate(self, envelope: Envelope, context: GateContext) -> GateResult:
+        self.calls += 1
+        passed = self.calls % 2 == 0
+        return GateResult(gate_name="check", passed=passed, severity="error", message="odd")
+
+
+class _RoundMessageGate:
+    """Always fails, naming the evaluation it is: ``round 1``, ``round 2``, ..."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def evaluate(self, envelope: Envelope, context: GateContext) -> GateResult:
+        self.calls += 1
+        return GateResult(
+            gate_name="check", passed=False, severity="error", message=f"round {self.calls}"
+        )
+
+
 class _EventCollector:
     def __init__(self) -> None:
         self.events: list[BonfireEvent] = []
@@ -212,3 +237,49 @@ def test_negative_run_cap_is_refused() -> None:
                 "max_bounces_total": -1,
             }
         )
+
+
+async def test_run_cap_counts_per_run_on_one_engine() -> None:
+    backend = _CountingBackend()
+    engine = _make_engine(backend, {"check": _OddCallsFailGate()})
+    plan = WorkflowPlan.model_validate(
+        {
+            "name": "twice",
+            "workflow_type": "standard",
+            "stages": [
+                StageSpec(name="fixer", agent_name="fixer"),
+                _gated("s1", "check", "fixer"),
+            ],
+            "max_bounces_total": 1,
+        }
+    )
+    first = await engine.run(plan)
+    second = await engine.run(plan)
+    assert first.success is True, first.error
+    assert second.success is True, f"second run kept the first's count: {second.error}"
+
+
+async def test_cap_halt_carries_the_last_gate_message() -> None:
+    gate = _RoundMessageGate()
+    engine = _make_engine(_CountingBackend(), {"check": gate})
+    result = await engine.run(_one_gate_plan(max_bounces=2))
+    assert result.success is False
+    last = f"round {gate.calls}"
+    assert gate.calls == 3
+    assert last in result.error
+    assert "round 1" not in result.error
+
+
+# "A two round bounce" is read as both endings: recovery, and a cap halt after two rounds.
+@pytest.mark.parametrize(("fails", "succeeds"), [(2, True), (3, False)])
+async def test_stage_costs_sum_to_the_total_after_two_rounds(fails: int, succeeds: bool) -> None:
+    backend = _CountingBackend()
+    engine = _make_engine(backend, {"check": _FailThenPassGate(fails=fails)})
+    result = await engine.run(_one_gate_plan(max_bounces=2))
+    assert result.success is succeeds, result.error
+    assert backend.ran("s1") == 3
+    assert result.total_cost_usd == pytest.approx(len(backend.calls) * backend.cost)
+    stage_sum = sum(env.cost_usd for env in result.stages.values())
+    assert stage_sum == pytest.approx(result.total_cost_usd), {
+        name: env.cost_usd for name, env in result.stages.items()
+    }

@@ -17,7 +17,7 @@ from types import ModuleType
 
 import pytest
 
-from bonfire.agent.cards import load_card
+from bonfire.agent.cards import CardError, load_card
 from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
 
 _MODULE = "bonfire.workflow.plan_file"
@@ -130,6 +130,92 @@ def test_knight_above_its_card_tries_is_refused(tmp_path: Path) -> None:
     assert str(tries) in message
 
 
+# ``tester`` is the generic name dispatch reads from the knight card.
+@pytest.mark.parametrize("role", ["Knight", " knight", "tester"])
+def test_knight_ceiling_holds_for_every_spelling_dispatch_reads(tmp_path: Path, role: str) -> None:
+    tries = load_card("knight").limits.tries
+    assert tries is not None and tries < 4
+    path = _write(
+        tmp_path,
+        f"""\
+        name: ceiling
+        workflow_type: standard
+        stages:
+          - name: write_tests
+            agent_name: knight
+            role: "{role}"
+            max_iterations: 4
+        """,
+    )
+    mod = _plan_file()
+    with pytest.raises(mod.PlanFileError) as caught:
+        mod.load_plan(path)
+    message = str(caught.value)
+    assert "write_tests" in message
+    assert str(tries) in message
+
+
+_KNIGHT_STAGE = """\
+    name: broken
+    workflow_type: standard
+    stages:
+      - name: write_tests
+        agent_name: knight
+        role: knight
+    """
+
+
+def test_broken_knight_card_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mod = _plan_file()
+    real = mod.load_card
+
+    def broken(role: str, *args: object, **kwargs: object) -> object:
+        if role == "knight":
+            raise CardError("knight.md: key 'limits' is broken on purpose")
+        return real(role, *args, **kwargs)
+
+    monkeypatch.setattr(mod, "load_card", broken)
+    path = _write(tmp_path, _KNIGHT_STAGE)
+    with pytest.raises(mod.PlanFileError) as caught:
+        mod.load_plan(path)
+    assert "key 'limits' is broken on purpose" in str(caught.value)
+
+
+def test_unexpected_fault_reading_a_card_is_a_plan_file_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod = _plan_file()
+
+    def faulty(role: str, *args: object, **kwargs: object) -> object:
+        raise RuntimeError("card store unreadable")
+
+    monkeypatch.setattr(mod, "load_card", faulty)
+    path = _write(tmp_path, _KNIGHT_STAGE)
+    with pytest.raises(Exception) as caught:
+        mod.load_plan(path)
+    assert isinstance(caught.value, mod.PlanFileError), (
+        f"{type(caught.value).__name__} escaped load_plan instead of PlanFileError"
+    )
+    assert path.name in str(caught.value)
+
+
+def test_missing_stage_name_is_refused_naming_the_field(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        """\
+        name: nameless
+        workflow_type: standard
+        stages:
+          - agent_name: s1
+        """,
+    )
+    mod = _plan_file()
+    with pytest.raises(mod.PlanFileError) as caught:
+        mod.load_plan(path)
+    # pydantic's own location line for the field; today only its count line is kept.
+    assert "stages.0.name" in str(caught.value)
+
+
 def test_warrior_at_its_card_tries_is_accepted(tmp_path: Path) -> None:
     tries = load_card("warrior").limits.tries
     assert tries is not None
@@ -150,15 +236,16 @@ def test_warrior_at_its_card_tries_is_accepted(tmp_path: Path) -> None:
 
 
 def test_role_without_a_card_loads(tmp_path: Path) -> None:
+    # Not ``reviewer``: dispatch maps that generic name to the wizard card.
     path = _write(
         tmp_path,
         """\
         name: cardless
         workflow_type: standard
         stages:
-          - name: review
-            agent_name: reviewer
-            role: reviewer
+          - name: lint
+            agent_name: linter
+            role: linter
             max_iterations: 9
         """,
     )

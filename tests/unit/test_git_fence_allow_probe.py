@@ -32,7 +32,8 @@ PROBE_ALLOWED: list[str] = [
     "$V -m pytest",
     "$EDITOR file",
     "sudo git status",
-    # stash's -m and --message take a value, so the message is never the subcommand (census: stash -m used 4 times)
+    # stash's -m and --message take a value, so the message is never the subcommand
+    # (census: stash -m used 4 times)
     "git stash -m msg",
     'git stash -q -m "wip x"',
     "git stash -u -m x",

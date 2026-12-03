@@ -98,6 +98,7 @@ from bonfire.models.events import (
 )
 from bonfire.models.plan import GateContext, GateResult, StageSpec, WorkflowPlan, WorkflowType
 from bonfire.protocols import DispatchOptions
+from tests.unit._card_report_sections import _WARRIOR_SECTIONS
 
 # ---------------------------------------------------------------------------
 # Mocks
@@ -1570,10 +1571,6 @@ class TestInitialEnvelope:
 # ``bonfire.engine.model_resolver.resolve_model_for_role`` from the
 # pipeline's perspective; patches retarget there to keep the resolver
 # behavior under test.
-
-
-# The warrior card's hand-on sections, so a checked card accepts the first report.
-_WARRIOR_SECTIONS = "\n\n## changes\n\n## tests_status\n\n## next\n"
 
 
 class _OptionsRecordingPipelineBackend:

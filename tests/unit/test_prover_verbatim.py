@@ -29,7 +29,7 @@ _GOOD = {
     "must": [{"text": "Quote the summary line the run printed.", "enforced": "words"}],
     "never": [{"text": "Merge anything.", "enforced": "words"}],
     "tools": ["Read", "Bash", "Grep", "Glob"],
-    "limits": {"enforced": "words", "tries": 1, "turns": 20, "minutes": None},
+    "limits": {"enforced": "words", "tries": 1, "turns": 20, "minutes": None, "bounces": 1},
     "hands_on": {"sections": ["summary_line", "next"], "checked": False},
 }
 

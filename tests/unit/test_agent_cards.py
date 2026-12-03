@@ -267,6 +267,7 @@ limits:
   enforced: words
   tries: 1
   turns: 1
+  bounces: 1
 hands_on:
   sections: [findings]
   checked: false

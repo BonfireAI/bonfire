@@ -16,6 +16,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from pydantic import ValidationError
 
 from bonfire.agent.cards import CardError, load_card
 from bonfire.models.plan import StageSpec, WorkflowPlan, WorkflowType
@@ -48,8 +49,9 @@ def test_misspelled_stage_key_is_refused_with_its_place(tmp_path: Path) -> None:
             {"name": "s1", "agent_name": "s1", "on_gate_fail": "fixer"},
         ],
     }
-    # The gap this loader closes: the models drop the misspelled key in silence.
-    assert WorkflowPlan.model_validate(raw).stages[1].on_gate_failure is None
+    # The models refuse the typo themselves now; the loader still names its place.
+    with pytest.raises(ValidationError, match="on_gate_fail"):
+        WorkflowPlan.model_validate(raw)
 
     path = _write(
         tmp_path,
@@ -128,6 +130,31 @@ def test_knight_above_its_card_tries_is_refused(tmp_path: Path) -> None:
     assert "write_tests" in message
     assert "4" in message
     assert str(tries) in message
+
+
+def test_max_bounces_above_its_card_is_refused(tmp_path: Path) -> None:
+    bounces = getattr(load_card("knight").limits, "bounces", None)
+    assert bounces is not None, "the knight card carries no limits.bounces"
+    asked = bounces + 1
+    path = _write(
+        tmp_path,
+        f"""\
+        name: ceiling
+        workflow_type: standard
+        stages:
+          - name: write_tests
+            agent_name: knight
+            role: knight
+            max_bounces: {asked}
+        """,
+    )
+    mod = _plan_file()
+    with pytest.raises(mod.PlanFileError) as caught:
+        mod.load_plan(path)
+    message = str(caught.value)
+    assert "write_tests" in message
+    assert "max_bounces" in message
+    assert str(asked) in message and str(bounces) in message
 
 
 # ``tester`` is the generic name dispatch reads from the knight card.

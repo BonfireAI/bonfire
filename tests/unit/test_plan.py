@@ -204,6 +204,21 @@ class TestStageSpec:
         with pytest.raises(ValidationError):
             StageSpec(name="build")  # type: ignore[call-arg]
 
+    def test_unknown_key_is_refused_naming_it(self):
+        with pytest.raises(ValidationError, match="on_gate_fail"):
+            StageSpec(  # type: ignore[call-arg]
+                name="build", agent_name="knight", on_gate_fail="fixer"
+            )
+
+    def test_plan_unknown_key_is_refused_naming_it(self):
+        with pytest.raises(ValidationError, match="budjet_usd"):
+            WorkflowPlan(  # type: ignore[call-arg]
+                name="p",
+                workflow_type=WorkflowType.STANDARD,
+                stages=[StageSpec(name="build", agent_name="knight")],
+                budjet_usd=5,
+            )
+
 
 # ---------------------------------------------------------------------------
 # WorkflowPlan — happy path

@@ -46,7 +46,7 @@ _GOOD = {
         }
     ],
     "tools": ["Read", "Write", "Edit", "Grep", "Glob"],
-    "limits": {"enforced": "words", "tries": 1, "turns": 20, "minutes": None},
+    "limits": {"enforced": "words", "tries": 1, "turns": 20, "minutes": None, "bounces": 1},
     "hands_on": {"sections": ["contract", "tests_added", "next"], "checked": False},
 }
 
@@ -164,6 +164,36 @@ def test_missing_limits_tries_is_refused(tmp_path: Path) -> None:
     del header["limits"]["tries"]
     _write(tmp_path, header)
     _refused(tmp_path, "tries")
+
+
+_SHIPPED = ("scout", "knight", "warrior", "prover", "sage", "wizard", "bard", "foreman")
+
+
+@pytest.mark.parametrize("role", _SHIPPED)
+def test_every_shipped_card_carries_bounces(role: str) -> None:
+    bounces = getattr(load_card(role).limits, "bounces", None)
+    assert isinstance(bounces, int) and bounces >= 0, f"{role}.md limits.bounces is {bounces!r}"
+
+
+def test_missing_limits_bounces_is_refused(tmp_path: Path) -> None:
+    header = _good()
+    del header["limits"]["bounces"]
+    _write(tmp_path, header)
+    _refused(tmp_path, "bounces")
+
+
+def test_negative_limits_bounces_is_refused(tmp_path: Path) -> None:
+    header = _good()
+    header["limits"]["bounces"] = -1
+    _write(tmp_path, header)
+    _refused(tmp_path, "bounces")
+
+
+def test_zero_limits_bounces_loads(tmp_path: Path) -> None:
+    header = _good()
+    header["limits"]["bounces"] = 0
+    _write(tmp_path, header)
+    assert load_card("knight", folder=tmp_path).limits.bounces == 0
 
 
 def test_missing_hands_on_sections_is_refused(tmp_path: Path) -> None:

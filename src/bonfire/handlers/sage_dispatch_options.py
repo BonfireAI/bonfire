@@ -39,7 +39,7 @@ from bonfire.protocols import DispatchOptions
 
 __all__ = ["SAGE_CORRECTION_ALLOWED_TOOLS", "SageCorrectionDispatchOptions"]
 
-#: Sage correction dispatch is scope-limited to xfail-decorator edits.
+#: The knight's correction dispatch is scope-limited to xfail-decorator edits.
 #: Immutable so a regression handing back a mutable ``set`` is caught at
 #: construction. why: type-driven contract -- wrong tool sets are
 #: unrepresentable.
@@ -47,17 +47,18 @@ SAGE_CORRECTION_ALLOWED_TOOLS: frozenset[str] = frozenset({"Read", "Edit"})
 
 
 class SageCorrectionDispatchOptions(DispatchOptions):
-    """A ``DispatchOptions`` carrying Sage's frozenset tool discipline.
+    """A ``DispatchOptions`` carrying the correction frozenset tool discipline.
 
     Frozen (inherited), so an accidental ``set(allowed_tools)`` cannot pass:
-    the sage-correction axiom is "Sage edits xfail decorators only", and a
+    the correction axiom is "the knight edits xfail decorators only; the sage
+    judges and never edits", and a
     frozenset of two members makes wrong tool sets unrepresentable.
     """
 
     allowed_tools: frozenset[str] = Field(
         default_factory=lambda: SAGE_CORRECTION_ALLOWED_TOOLS,
     )
-    role: str = AgentRole.SYNTHESIZER.value
+    role: str = AgentRole.TESTER.value
     permission_mode: Literal["default", "acceptEdits", "plan", "dontAsk"] = "dontAsk"
     correction_mode: bool = True
     missing_deps: frozenset[str] = Field(default_factory=frozenset)
@@ -66,7 +67,7 @@ class SageCorrectionDispatchOptions(DispatchOptions):
     def _mirror_allowed_tools_into_tools(self) -> SageCorrectionDispatchOptions:
         """Give the backend the tool list it reads.
 
-        ``allowed_tools`` is the Sage-side discipline; ``tools`` is what the
+        ``allowed_tools`` is the correction-side discipline; ``tools`` is what the
         backend hands the SDK. Unlinked, the correction agent dispatched
         with no tools at all. An explicit ``tools=`` is left alone.
         """

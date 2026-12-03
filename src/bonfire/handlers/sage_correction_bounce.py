@@ -9,8 +9,9 @@ and before Bard publishes the PR. It owns three jobs:
 1. Classify the warrior verdict + sage decision log via the pure-function
    :func:`bonfire.verify.classifier.classify_warrior_failure`.
 2. On :attr:`bonfire.verify.ClassifierVerdict.SAGE_UNDER_MARKED`, dispatch
-   a tool-restricted Sage-correction agent (``allowed_tools = frozenset({
-   "Read", "Edit"})``) to over-specify the under-marked xfail decorators.
+   a tool-restricted correction agent (``allowed_tools = frozenset({
+   "Read", "Edit"})``) as the knight (tester role) to over-specify the
+   under-marked xfail decorators. The sage judges; it never edits.
 3. Cherry-pick the correction commit onto the warrior branch and re-verify
    pytest. On re-verify pass: ``correction_verdict="corrected"``. On
    re-verify still-failing: ``correction_verdict="escalated"`` + the
@@ -493,7 +494,9 @@ class SageCorrectionBounceHandler:
         prior_results: dict[str, Any],
         cycles_in: int,
     ) -> _CorrectionCycleOutcome:
-        """Drive one Sage-correction cycle: dispatch -> cherry-pick -> re-verify.
+        """Drive one correction cycle: dispatch -> cherry-pick -> re-verify.
+
+        The knight makes the correction; the sage judges and never edits.
 
         Returns a structured :class:`_CorrectionCycleOutcome` so the
         envelope-build path stays linear. The cycle increments the
@@ -519,7 +522,7 @@ class SageCorrectionBounceHandler:
         # judged as the process directory instead.
         dispatch_options = SageCorrectionDispatchOptions(
             allowed_tools=SAGE_CORRECTION_ALLOWED_TOOLS,
-            role=AgentRole.SYNTHESIZER.value,
+            role=AgentRole.TESTER.value,
             permission_mode="dontAsk",
             correction_mode=True,
             cwd=str(self._repo_path) if self._repo_path is not None else "",

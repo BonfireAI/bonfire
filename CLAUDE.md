@@ -227,7 +227,7 @@ release flips public, the integration branch for v0.2 is cut from `main`.
 - Module roster (per `docs/architecture.md`): `agent/`, `analysis/`, `cli/`,
   `cost/`, `dispatch/`, `engine/`, `events/`, `git/`, `github/`, `handlers/`,
   `knowledge/`, `models/`, `onboard/`, `persona/`, `prompt/`, `scan/`,
-  `session/`, `workflow/`, `xp/`. ADR-001 binds the naming.
+  `session/`, `temporal/`, `workflow/`, `xp/`. ADR-001 binds the naming.
 - Cross-platform: no Linux-only assumptions. Use `pathlib` and portable
   libraries; Python 3.12+ on every supported OS (Linux, macOS, Windows).
 

@@ -149,8 +149,8 @@
     "src/bonfire/engine": 2391,
     "src/bonfire/handlers": 3293,
     "src/bonfire/onboard": 4460,
-    "tests/integration": 1794,
-    "tests/unit": 84293
+    "tests/integration": 2081,
+    "tests/unit": 84893
   },
   "package_raises": [
     {
@@ -367,6 +367,22 @@
       "to": 84293,
       "lines": 1295,
       "reason": "The runner dials' tests: the bounce caps, the budget probe from the review (a failing gate on a 2 dollar budget stops at 2 dollars), the run start and plan ceilings, the one shared ceiling check, and the plan models' refusal tests moved out of the frozen test_plan.py (655 to 652, ratcheted).",
+      "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
+    },
+    {
+      "package": "tests/integration",
+      "from": 1794,
+      "to": 2081,
+      "lines": 287,
+      "reason": "The Nexus contract line's live tests: one pipeline calls one shared service through a declared Temporal Nexus contract on a real server, an undeclared endpoint fails the workflow with the typed refusal instead of retrying, and the module skips naming the address when no server answers. They run only with -m live and a server address.",
+      "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
+    },
+    {
+      "package": "tests/unit",
+      "from": 84293,
+      "to": 84893,
+      "lines": 600,
+      "reason": "The Nexus contract line's unit tests: the contract and topology, the refusal as Temporal's non retryable failure, endpoints tied to their contracts by service name (class or name given, anything else refused), and the ban on creating a Nexus client past the guard, proven by planting each spelling and running ruff.",
       "approver": "the repository owner gates via PR merge -- raise surfaced in the PR body, not taken silently"
     }
   ]

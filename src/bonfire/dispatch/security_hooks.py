@@ -26,15 +26,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import sys
 import unicodedata
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from bonfire.dispatch.git_fence import git_denial
+from bonfire.dispatch.read_containment import READ_SHAPED_TOOLS, read_containment_hit
 from bonfire.dispatch.security_patterns import (
     DEFAULT_DENY_PATTERNS,
     DEFAULT_WARN_PATTERNS,
@@ -1039,76 +1040,6 @@ def _match_warn(segment: str) -> tuple[str, str] | None:
 # ---------------------------------------------------------------------------
 
 
-# ---------------------------------------------------------------------------
-# Read containment - the boundary the write family does not provide
-# ---------------------------------------------------------------------------
-#
-# The Write/Edit family above protects the HOST from a stage: credential paths
-# it may not write to. That is a write boundary. A stage that READS a file
-# places its contents into a prompt bound for a remote model, and no prefix
-# list can express "everything except one tree" - the deny list would have to
-# enumerate the disk.
-#
-# So reads are contained rather than screened: a path-shaped read resolves
-# inside the project root or it is denied. Every tool that returns file
-# CONTENT or file NAMES is included, because gating Read alone leaves Grep,
-# which returns matching lines, and every role in the tool-policy floor holds
-# both.
-#
-# An absent root denies. A working directory is where a process starts, not
-# what it can read, and an absent boundary is not a boundary.
-
-READ_SHAPED_TOOLS: tuple[str, ...] = ("Read", "Grep", "Glob")
-
-#: Event id for a read denied by containment, distinct from the Bash pattern
-#: catalogue so the two are countable apart.
-_READ_CONTAINMENT_PATTERN_ID = "_containment.read-outside-project-root"
-
-#: Where each read-shaped tool carries the path it would reach. Grep and Glob
-#: omit theirs to mean "the working directory", which is the root itself.
-_READ_PATH_KEY: dict[str, str] = {
-    "Read": "file_path",
-    "Grep": "path",
-    "Glob": "path",
-}
-
-
-def _read_containment_denial(
-    tool_name: str, tool_input: Any, project_root: str | None
-) -> str | None:
-    """Return a denial reason for an out-of-root read, or None to allow."""
-    if not project_root:
-        return (
-            f"{tool_name} is denied: no project root was supplied to the "
-            "security hook, and an absent boundary is not a boundary."
-        )
-    if not isinstance(tool_input, dict):
-        return f"{tool_name} is denied: its input was not a mapping."
-
-    root = os.path.realpath(project_root)
-    raw = tool_input.get(_READ_PATH_KEY[tool_name])
-
-    if raw is None:
-        # Grep and Glob default to the working directory, which is the root.
-        # A Read with no path is malformed, and malformed fails closed.
-        if tool_name == "Read":
-            return "Read is denied: it named no file_path."
-        return None
-    if not isinstance(raw, str) or not raw:
-        return f"{tool_name} is denied: its path was not a non-empty string."
-    if "\x00" in raw:
-        return f"{tool_name} is denied: its path contained a NUL byte."
-
-    candidate = raw if os.path.isabs(raw) else os.path.join(root, raw)
-    resolved = os.path.realpath(candidate)
-    if resolved != root and not resolved.startswith(root + os.sep):
-        return (
-            f"{tool_name} is denied: {raw} resolves outside the project root. "
-            "A stage may read only inside the tree it was given."
-        )
-    return None
-
-
 def _deny_envelope(reason: str) -> dict[str, Any]:
     return {
         "hookSpecificOutput": {
@@ -1148,6 +1079,37 @@ async def _safe_emit(
         logger.exception("security_hooks: bus.emit failed; continuing with decision")
 
 
+async def _emit_then_respond(
+    bus: EventBus | None,
+    emit: bool,
+    session_id: str,
+    agent_name: str,
+    tool_name: str,
+    reason: str,
+    pattern_id: str,
+    envelope: Callable[[str], dict[str, Any]] = _deny_envelope,
+) -> dict[str, Any]:
+    """Emit the event when enabled, then return ``envelope(reason)``."""
+    if emit:
+        await _safe_emit(
+            bus,
+            SecurityDenied(
+                session_id=session_id,
+                sequence=0,
+                tool_name=tool_name,
+                reason=reason,
+                pattern_id=pattern_id,
+                agent_name=agent_name,
+            ),
+        )
+    return envelope(reason)
+
+
+def _git_fence_hit(segments: list[str]) -> tuple[str, str] | None:
+    """Return ``(rule_id, message)`` for the first segment the git fence denies."""
+    return next(filter(None, map(git_denial, segments)), None)
+
+
 # ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
@@ -1178,6 +1140,7 @@ def build_preexec_hook(  # noqa: C901,PLR0915
     aname = agent_name or ""
     user_patterns_source = tuple(config.extra_deny_patterns)
     emit = bool(config.emit_denial_events)
+    deny = partial(_emit_then_respond, bus, emit, sid, aname)
 
     # Compile user patterns once at factory time. Defer any compile
     # error to the hook body so it lands in the existing outer-except
@@ -1191,7 +1154,7 @@ def build_preexec_hook(  # noqa: C901,PLR0915
         _user_patterns_compiled = None
         _user_patterns_error = exc
 
-    async def _hook(  # noqa: C901,PLR0915
+    async def _hook(  # noqa: C901
         input_data: dict,
         tool_use_id: str,
         context: dict,
@@ -1214,22 +1177,10 @@ def build_preexec_hook(  # noqa: C901,PLR0915
             # get an empty string, and be allowed by the `if not command`
             # early return - which is exactly how Read went ungated.
             if tool_name in READ_SHAPED_TOOLS:
-                reason = _read_containment_denial(tool_name, tool_input, project_root)
-                if reason is not None:
-                    if emit:
-                        await _safe_emit(
-                            bus,
-                            SecurityDenied(
-                                session_id=sid,
-                                sequence=0,
-                                tool_name=tool_name,
-                                reason=reason,
-                                pattern_id=_READ_CONTAINMENT_PATTERN_ID,
-                                agent_name=aname,
-                            ),
-                        )
-                    return _deny_envelope(reason)
-                return {}
+                read_hit = read_containment_hit(tool_name, tool_input, project_root)
+                if read_hit is None:
+                    return {}
+                return await deny(tool_name, *read_hit)
 
             command = _extract_command(tool_name, tool_input)
             if not command:
@@ -1250,19 +1201,11 @@ def build_preexec_hook(  # noqa: C901,PLR0915
             # the prefilter so a benign-looking file_path (no shell keywords)
             # cannot skate past the scan.
             if tool_name in ("Write", "Edit") and _match_write_edit_sensitive_path(command):
-                if emit:
-                    await _safe_emit(
-                        bus,
-                        SecurityDenied(
-                            session_id=sid,
-                            sequence=0,
-                            tool_name=tool_name,
-                            reason=_WRITE_EDIT_SENSITIVE_PATH_REASON,
-                            pattern_id=_WRITE_EDIT_SENSITIVE_PATH_PATTERN_ID,
-                            agent_name=aname,
-                        ),
-                    )
-                return _deny_envelope(_WRITE_EDIT_SENSITIVE_PATH_REASON)
+                return await deny(
+                    tool_name,
+                    _WRITE_EDIT_SENSITIVE_PATH_REASON,
+                    _WRITE_EDIT_SENSITIVE_PATH_PATTERN_ID,
+                )
 
             # Pre-strip detection: a Bash command bearing ASCII control bytes
             # (anywhere outside \t / \n / \r) is bypass-shaped. The Stage-1
@@ -1274,19 +1217,7 @@ def build_preexec_hook(  # noqa: C901,PLR0915
             # arbitrary file content, so this gate applies only to Bash.
             if tool_name == "Bash" and _CONTROL_BYTE_RE.search(command):
                 reason = "ASCII control byte in Bash command — bypass-shaped payload denied."
-                if emit:
-                    await _safe_emit(
-                        bus,
-                        SecurityDenied(
-                            session_id=sid,
-                            sequence=0,
-                            tool_name=tool_name,
-                            reason=reason,
-                            pattern_id="_infra.control-byte",
-                            agent_name=aname,
-                        ),
-                    )
-                return _deny_envelope(reason)
+                return await deny(tool_name, reason, "_infra.control-byte")
 
             normalized = _normalize(command)
 
@@ -1298,39 +1229,13 @@ def build_preexec_hook(  # noqa: C901,PLR0915
                     "security-hook-error: unwrap depth exceeded; "
                     "command nesting beyond safe scan depth"
                 )
-                if emit:
-                    await _safe_emit(
-                        bus,
-                        SecurityDenied(
-                            session_id=sid,
-                            sequence=0,
-                            tool_name=tool_name,
-                            reason=reason,
-                            pattern_id="_infra.unwrap-exhausted",
-                            agent_name=aname,
-                        ),
-                    )
-                return _deny_envelope(reason)
+                return await deny(tool_name, reason, "_infra.unwrap-exhausted")
 
             # The git fence runs before the prefilter: ``gh`` and the git global
             # options are not prefilter keywords.
-            for seg in segments:
-                fence_hit = git_denial(seg)
-                if fence_hit is not None:
-                    rule_id, message = fence_hit
-                    if emit:
-                        await _safe_emit(
-                            bus,
-                            SecurityDenied(
-                                session_id=sid,
-                                sequence=0,
-                                tool_name=tool_name,
-                                reason=message,
-                                pattern_id=rule_id,
-                                agent_name=aname,
-                            ),
-                        )
-                    return _deny_envelope(message)
+            if (fence_hit := _git_fence_hit(segments)) is not None:
+                rule_id, message = fence_hit
+                return await deny(tool_name, message, rule_id)
 
             # Prefilter skips the expensive regex pool unless the command
             # carries a "dangerous-looking" token OR the user supplied
@@ -1344,19 +1249,7 @@ def build_preexec_hook(  # noqa: C901,PLR0915
                 deny_hit = _match_deny(seg, user_patterns=user_patterns)
                 if deny_hit is not None:
                     rule_id, message = deny_hit
-                    if emit:
-                        await _safe_emit(
-                            bus,
-                            SecurityDenied(
-                                session_id=sid,
-                                sequence=0,
-                                tool_name=tool_name,
-                                reason=message,
-                                pattern_id=rule_id,
-                                agent_name=aname,
-                            ),
-                        )
-                    return _deny_envelope(message)
+                    return await deny(tool_name, message, rule_id)
 
             # No DENY hits — scan for WARN.
             warn_hits: list[tuple[str, str]] = []
@@ -1367,20 +1260,7 @@ def build_preexec_hook(  # noqa: C901,PLR0915
 
             if warn_hits:
                 rule_id, message = warn_hits[0]
-                warn_reason = f"WARN: {message}"
-                if emit:
-                    await _safe_emit(
-                        bus,
-                        SecurityDenied(
-                            session_id=sid,
-                            sequence=0,
-                            tool_name=tool_name,
-                            reason=warn_reason,
-                            pattern_id=rule_id,
-                            agent_name=aname,
-                        ),
-                    )
-                return _allow_envelope(warn_reason)
+                return await deny(tool_name, f"WARN: {message}", rule_id, envelope=_allow_envelope)
 
             return {}
 

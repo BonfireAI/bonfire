@@ -72,7 +72,8 @@ def test_no_wizard_rule_bundles_verdict_could_not_check_and_knowledge() -> None:
         if all(w in r.text.lower() for w in ("verdict", "could not check", "knowledge"))
     ]
     assert bundled == [], (
-        f"no single wizard rule may name the verdict, the could-not-check and knowledge; got {bundled!r}"
+        "no single wizard rule may name the verdict, the could-not-check and knowledge; "
+        f"got {bundled!r}"
     )
 
 

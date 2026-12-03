@@ -203,12 +203,10 @@ def build_default_gates(
     failing. A gate that cannot pass reports a verdict; a gate that cannot
     observe halts the run.
     """
+    probe_root = suite_root if suite_root is not None else project_root
     probe = (
-        PytestSuiteProbe(
-            project_root=suite_root if suite_root is not None else project_root,
-            command=suite_command,
-        )
-        if project_root is not None or suite_root is not None
+        PytestSuiteProbe(project_root=probe_root, command=suite_command)
+        if probe_root is not None
         else None
     )
     registry: dict[str, QualityGate] = {

@@ -74,7 +74,9 @@ def test_render_returns_a_string(rendered) -> None:
 
 def test_six_headings_in_order(rendered: str) -> None:
     offsets = _heading_offsets(rendered)
-    assert offsets == sorted(offsets), f"headings out of order: {dict(zip(_HEADINGS, offsets))}"
+    # One offset per heading, so the lengths are equal by construction.
+    order = dict(zip(_HEADINGS, offsets, strict=True))
+    assert offsets == sorted(offsets), f"headings out of order: {order}"
 
 
 def test_knight_card_has_both_kinds_of_rule(card) -> None:
@@ -99,7 +101,7 @@ def test_rule_lines_carry_their_tag(card, rendered: str) -> None:
 
 
 def test_must_rules_sit_under_must_and_never_under_never(card, rendered: str) -> None:
-    offsets = dict(zip(_HEADINGS, _heading_offsets(rendered)))
+    offsets = dict(zip(_HEADINGS, _heading_offsets(rendered), strict=True))
     must_start, never_start = offsets["What you must do"], offsets["What you must never do"]
     tools_start = offsets["Your tools"]
     for rule in card.must:

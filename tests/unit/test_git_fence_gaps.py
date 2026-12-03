@@ -300,8 +300,34 @@ def test_r2_a_dynamic_program_with_a_verb_after_a_global_flag_stays_refused():
     assert got == GF0, f"'$G --no-pager push' names push past a git global flag; got {got!r}"
 
 
+# Round 3, finding 1. Walking a dynamic program's global options must skip a
+# -c value without judging its key: an unsafe key once ended the walk with no
+# verb, so the verb after it went unread and the command passed.
+DYNAMIC_PAST_CONFIG_REFUSED_R3: list[Any] = [
+    pytest.param("$G -c user.name=x push origin main", id="r3-dyn-c-user-name-push"),
+    pytest.param("$G -c x.y=1 commit -m m", id="r3-dyn-c-unknown-key-commit"),
+    pytest.param("$G -c foo.bar=1 merge topic", id="r3-dyn-c-unknown-key-merge"),
+]
+
+
+@pytest.mark.parametrize("segment", DYNAMIC_PAST_CONFIG_REFUSED_R3)
+def test_r3_a_dynamic_program_with_a_verb_past_a_dash_c_value_is_gf0(segment: str):
+    got = _rule_id(segment)
+    assert got == GF0, (
+        f"{segment!r}: the first word past the -c value is a git verb, so the program "
+        f"built at run time must be {GF0} whatever the config key; got {got!r}"
+    )
+
+
+def test_r3_a_dynamic_program_with_dash_c_and_no_verb_stays_allowed():
+    """Guard: skipping the -c value leaves no verb in an interpreter's -c."""
+    hit = git_denial("$PY -c 'print(1)'")
+    assert hit is None, f"\"$PY -c 'print(1)'\" names no git verb; got {hit!r}"
+
+
 def test_gap_population():
     # A shrunken list would let a gap reopen unseen.
+    assert len(DYNAMIC_PAST_CONFIG_REFUSED_R3) == 3
     assert len(XARGS_REFUSED) == 5
     assert len(DYNAMIC_PROGRAM_REFUSED) == 8
     assert len(SHELL_TEXT_REFUSED) == 8

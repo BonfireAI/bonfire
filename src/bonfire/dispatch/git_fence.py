@@ -56,7 +56,7 @@ _MESSAGES = {
 
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _DYNAMIC = re.compile(r"[$`{}]")
-_SAFE_CONFIG_KEY = re.compile(
+_SAFE_KEY = re.compile(
     r"color\..+|core\.pager|core\.quotepath|safe\.directory|advice\..+"
     r"|init\.defaultBranch|protocol\.file\.allow",
     re.IGNORECASE,
@@ -186,7 +186,7 @@ def _refused_option(args: list[str], longs: dict[str, int], letters: str, stop: 
     )
 
 
-def _git_global(args: list[str]) -> tuple[str | None, list[str], _Denial | None]:
+def _git_global(args: list[str], key: bool = True) -> tuple[str | None, list[str], _Denial | None]:
     """Split git's arguments into (verb, verb arguments, denial)."""
     i = 0
     while i < len(args):
@@ -207,7 +207,7 @@ def _git_global(args: list[str]) -> tuple[str | None, list[str], _Denial | None]
             return None, [], _deny("GF.0-unknown-global-option")
         else:
             return word, args[i + 1 :], None
-        if opt in ("-c", "--config-env") and not _SAFE_CONFIG_KEY.fullmatch(value.split("=")[0]):
+        if key and opt in ("-c", "--config-env") and not _SAFE_KEY.fullmatch(value.split("=")[0]):
             return None, [], _deny("GF.1-config")
     return None, [], None
 
@@ -383,7 +383,7 @@ def _names_a_verb(args: list[str], program: str) -> bool:
     split = next((j + 1 for j, a in enumerate(args) if "`" in a), len(args))
     i = split if program.count("`") % 2 else 0
     named = _FORM_RULES.keys() | _SPECIFIC_VERBS.keys() | {"push", "rebase", "config"}
-    return _git_global(args[i:])[0] in named
+    return _git_global(args[i:], key=False)[0] in named
 
 
 def _base(word: str) -> str:

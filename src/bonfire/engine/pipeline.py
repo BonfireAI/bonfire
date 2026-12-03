@@ -885,7 +885,8 @@ class PipelineEngine:
         Returns ``(retry_envelope, cost_delta, failed_handler, last_failure, cap)``.
 
         On success, ``retry_envelope`` is the last retried original's envelope
-        stamped with the cost of every retry, ``cost_delta`` is the FULL cost
+        stamped with the original's cost plus every retry's (it is also what
+        ``completed`` holds for the stage, on a halt as well), ``cost_delta`` is the FULL cost
         added by every bounce (bounce-target cost + retry cost, each round), and
         ``failed_handler`` and ``cap`` are ``None``. The caller must credit
         ``cost_delta`` to its running total so budget accounting includes the
@@ -918,6 +919,8 @@ class PipelineEngine:
         retry_total = 0.0
         stage_bounces = 0
         failure = gate_result
+        original_env = completed.get(spec.name)
+        original_cost = original_env.cost_usd if original_env is not None else 0.0
 
         while True:
             if stage_bounces >= spec.max_bounces:
@@ -975,6 +978,10 @@ class PipelineEngine:
             gates_cost = total_cost + cost_delta
             cost_delta += retry_env.cost_usd
             retry_total += retry_env.cost_usd
+            # Record the latest retry with the original's cost plus every retry's, so a
+            # halt at any point leaves the sum of stage costs equal to the total. H6.
+            retry_env = retry_env.model_copy(update={"cost_usd": original_cost + retry_total})
+            completed[spec.name] = retry_env
 
             if retry_env.status == TaskStatus.FAILED:
                 # The bounce target SUCCEEDED; the original's retry failed.
@@ -986,8 +993,7 @@ class PipelineEngine:
                 spec, retry_env, completed, gates_cost, session_id
             )
             if passed or new_failure is None:
-                stamped = retry_env.model_copy(update={"cost_usd": retry_total})
-                return stamped, cost_delta, None, failure, None
+                return retry_env, cost_delta, None, failure, None
             failure = new_failure
 
     # -- Gate result handling (shared by parallel + sequential) ---------------
@@ -1048,19 +1054,8 @@ class PipelineEngine:
                 initial_envelope,
             )
             if retry_env is not None:
-                # Stamp ``retry_env`` with the combined cost of the
-                # original (already in ``stages_done`` at this point —
-                # the caller wrote it before invoking us) PLUS the
-                # retry. Replacing ``stages_done[spec.name] = retry_env``
-                # without this stamp drops the original's cost from
-                # ``sum(env.cost_usd for env in stages_done.values())``,
-                # which the resume-from-checkpoint path reads as the
-                # seed total_cost (engine/pipeline.py:165). H6.
-                original_env = stages_done.get(spec.name)
-                if original_env is not None:
-                    retry_env = retry_env.model_copy(
-                        update={"cost_usd": original_env.cost_usd + retry_env.cost_usd}
-                    )
+                # ``retry_env`` already carries the original's cost plus every
+                # retry's (H6), and ``_handle_bounce`` has recorded it.
                 stages_done[spec.name] = retry_env
                 return None, bounce_cost_delta
 

@@ -16,6 +16,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   [GHSA-cpwx-vrp4-4pq7](https://github.com/advisories/GHSA-cpwx-vrp4-4pq7).
   Upgrading Bonfire now also upgrades an older Jinja.
 
+### Added
+
+- A weekly dependency check: it runs the suite on the oldest and the
+  newest allowed dependencies, looks for known security holes in them and
+  in the pinned GitHub Actions, and opens one issue when something fails.
+
 ## [1.1.0] — 2026-11-20
 
 ### Security

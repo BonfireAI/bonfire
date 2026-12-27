@@ -123,4 +123,4 @@ jobs:
         # When bumping this SHA, update the build-job twine/packaging pins
         # from the action's `requirements/runtime.txt` at the new SHA.
         # The recorded pairs live in PUBLISHER_BUNDLES in tests/unit/test_release_workflow_guard.py.
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

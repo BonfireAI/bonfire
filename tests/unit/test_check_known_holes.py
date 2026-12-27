@@ -84,7 +84,7 @@ def _fetch(
     return fetch
 
 
-def _advisory(version_range: str) -> dict[str, Any]:
+def _advisory(*version_ranges: str) -> dict[str, Any]:
     return {
         "ghsa_id": "GHSA-aaaa-bbbb-cccc",
         "html_url": f"https://github.com/{ACTION}/security/advisories/GHSA-aaaa-bbbb-cccc",
@@ -93,6 +93,7 @@ def _advisory(version_range: str) -> dict[str, Any]:
                 "package": {"ecosystem": "actions", "name": ACTION},
                 "vulnerable_version_range": version_range,
             }
+            for version_range in version_ranges
         ],
     }
 
@@ -135,6 +136,13 @@ class TestReadActionPins:
     def test_keeps_the_lower_of_two_versions(self, holes: ModuleType, tmp_path: Path) -> None:
         directory = _workflows(tmp_path, f"{ACTION}@{SHA} # v1.0.10", f"{ACTION}@{SHA} # v1.0.9")
         assert holes.read_action_pins(directory)[ACTION].removeprefix("v") == "1.0.9"
+
+    @pytest.mark.parametrize("comments", [(" # v1.0.0", ""), ("", " # v1.0.0")])
+    def test_one_pin_without_a_version_makes_it_unknown(
+        self, holes: ModuleType, tmp_path: Path, comments: tuple[str, str]
+    ) -> None:
+        directory = _workflows(tmp_path, *(f"{ACTION}@{SHA}{comment}" for comment in comments))
+        assert holes.read_action_pins(directory) == {ACTION: None}
 
 
 class TestPackageHoles:
@@ -189,6 +197,21 @@ class TestActionHoles:
         assert [hole.name for hole in found] == ([ACTION] if hit else [])
         assert all("GHSA-aaaa-bbbb-cccc" in hole.advisory for hole in found)
 
+    @pytest.mark.parametrize(
+        "advisories",
+        [[_advisory("< 1.0.0"), _advisory("< 3.0.0")], [_advisory("< 1.0.0", "< 3.0.0")]],
+        ids=["second-advisory", "second-vulnerability"],
+    )
+    def test_a_hit_that_is_not_the_first_entry_counts(
+        self, holes: ModuleType, advisories: list[dict[str, Any]]
+    ) -> None:
+        assert len(holes.action_holes({ACTION: "2.0.0"}, _fetch(advisories=advisories))) == 1
+
+    def test_a_full_page_may_hide_more(self, holes: ModuleType) -> None:
+        with pytest.raises(holes.HoleCheckError) as caught:
+            holes.action_holes({ACTION: "2.0.0"}, _fetch(advisories=[_advisory("< 1.0.0")] * 100))
+        assert caught.value.code == "LOOKUP_FAILED"
+
     def test_no_version_and_no_advisories_is_clean(self, holes: ModuleType) -> None:
         assert holes.action_holes({ACTION: None}, _fetch()) == []
 
@@ -227,6 +250,13 @@ class TestMain:
             (ACTION, "1.9.0", "GHSA-aaaa-bbbb-cccc"),
         ):
             assert any(all(part in line for part in parts) for line in lines), parts
+
+    def test_a_hole_in_either_file_is_one(self, holes: ModuleType, tmp_path: Path) -> None:
+        clean, holed = _requirements(tmp_path), tmp_path / "holed.txt"
+        holed.write_text("jinja2==3.1.4\n")
+        fetch = _fetch({("jinja2", "3.1.4"): "GHSA-cpwx-vrp4-4pq7"})
+        assert holes.main([clean, str(holed)], fetch=fetch) == 1
+        assert holes.main([str(holed), clean], fetch=fetch) == 1
 
     @pytest.mark.parametrize("empty", ["requirements", "workflows"])
     def test_nothing_to_check_is_two(

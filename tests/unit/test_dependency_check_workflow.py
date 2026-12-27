@@ -112,7 +112,16 @@ def test_holes_job_checks_both_resolutions_and_the_actions(workflow: dict[Any, A
         assert re.search(rf"uv pip compile .*--resolution[ =]{resolution}\b", runs), resolution
     (check,) = [line for line in runs.splitlines() if "scripts/check_known_holes.py" in line]
     assert "--workflows .github/workflows" in check
+    compiled = re.findall(r"uv pip compile .*(?:--output-file[ =]|-o |> *)(\S+)", runs)
+    assert len(set(compiled)) == 2
+    assert set(compiled) <= set(check.split()), "a compiled file is never checked"
     assert not re.search(r"[|;]", check), "the script's exit code is hidden"
+
+
+@pytest.mark.parametrize("job", ["suite", "holes"])
+def test_checks_are_never_skipped(workflow: dict[Any, Any], job: str) -> None:
+    assert "if" not in workflow["jobs"][job]
+    assert not [step for step in workflow["jobs"][job]["steps"] if "if" in step]
 
 
 def test_only_the_report_job_can_write_and_only_issues(workflow: dict[Any, Any]) -> None:

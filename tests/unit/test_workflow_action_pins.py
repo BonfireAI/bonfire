@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 import yaml
+from packaging.version import Version
 
 from tests.unit.test_release_workflow_guard import PUBLISHER_BUNDLES
 
@@ -32,8 +33,8 @@ ACTION_PINS: dict[tuple[str, str], tuple[str, str]] = {
         "v8.0.2",
         "node24",
     ),
-    ("anthropics/claude-code-action", "c84e279f859e2591391e95bd309286eb111c345f"): (
-        "v1.0.284",
+    ("anthropics/claude-code-action", "bbf0250c9672175517039bce8e01e0ec1dfc7b23"): (
+        "v1.0.298",
         "composite",
     ),
     (
@@ -155,6 +156,19 @@ class TestWorkflowActionPins:
     def test_table_shas_are_full_hex(self) -> None:
         for name, sha in ACTION_PINS:
             assert _SHA_RE.fullmatch(sha), f"{name}: {sha!r} is not 40 lowercase hex"
+
+    def test_review_action_is_not_a_known_vulnerable_version(self) -> None:
+        tags = [
+            tag
+            for (name, _sha), (tag, _runtime) in ACTION_PINS.items()
+            if name == "anthropics/claude-code-action"
+        ]
+        assert tags, "anthropics/claude-code-action is not recorded in ACTION_PINS"
+        for tag in tags:
+            assert Version(tag) >= Version("1.0.298"), (
+                f"claude-code-action {tag} is affected by GHSA-3p87-cmgv-85j2; "
+                "the first fixed version is 1.0.298"
+            )
 
     def test_tag_ref_fails(self) -> None:
         problems = _pin_problems(_mini("actions/checkout@v4"), {}, set())

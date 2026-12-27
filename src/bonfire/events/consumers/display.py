@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-import asyncio
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -36,7 +36,7 @@ class DisplayConsumer:
         persona: Any | None = None,
     ) -> None:
         self._callback = callback
-        self._is_async = asyncio.iscoroutinefunction(callback)
+        self._is_async = inspect.iscoroutinefunction(callback)
         self._persona = persona
 
     async def _call(self, message: str) -> None:

@@ -17,7 +17,6 @@ removed; direct imports used throughout. See D6 flip table in the Sage log.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 from pathlib import Path
@@ -317,7 +316,7 @@ class TestConstruction:
         sig = inspect.signature(ArchitectHandler.handle)
         params = list(sig.parameters.keys())
         assert params == ["self", "stage", "envelope", "prior_results"]
-        assert asyncio.iscoroutinefunction(ArchitectHandler.handle)
+        assert inspect.iscoroutinefunction(ArchitectHandler.handle)
 
 
 # ---------------------------------------------------------------------------
@@ -578,7 +577,7 @@ class TestIdentitySealInvariants:
         sig = inspect.signature(ArchitectHandler.handle)
         params = list(sig.parameters.keys())
         assert params == ["self", "stage", "envelope", "prior_results"]
-        assert asyncio.iscoroutinefunction(ArchitectHandler.handle)
+        assert inspect.iscoroutinefunction(ArchitectHandler.handle)
 
     @pytest.mark.asyncio
     async def test_handle_returns_envelope(

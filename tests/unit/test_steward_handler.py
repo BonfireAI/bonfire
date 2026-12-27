@@ -23,7 +23,6 @@ Contract preserved from v1:
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 from pathlib import Path
 from typing import Any
@@ -193,7 +192,7 @@ class TestConstruction:
         sig = inspect.signature(StewardHandler.handle)
         params = list(sig.parameters.keys())
         assert params == ["self", "stage", "envelope", "prior_results"]
-        assert asyncio.iscoroutinefunction(StewardHandler.handle)
+        assert inspect.iscoroutinefunction(StewardHandler.handle)
 
 
 # ---------------------------------------------------------------------------

@@ -318,12 +318,11 @@ class TestListOpenPRsInterfaceParity:
         assert list(real_sig.parameters.keys()) == list(mock_sig.parameters.keys())
 
     def test_both_methods_async(self) -> None:
-        import asyncio
 
         from bonfire.github import GitHubClient, MockGitHubClient
 
-        assert asyncio.iscoroutinefunction(GitHubClient.list_open_prs)
-        assert asyncio.iscoroutinefunction(MockGitHubClient.list_open_prs)
+        assert inspect.iscoroutinefunction(GitHubClient.list_open_prs)
+        assert inspect.iscoroutinefunction(MockGitHubClient.list_open_prs)
 
 
 # ---------------------------------------------------------------------------

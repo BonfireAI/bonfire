@@ -1216,7 +1216,7 @@ class TestIdentitySealInvariants:
         sig = inspect.signature(BardHandler.handle)
         params = list(sig.parameters.keys())
         assert params == ["self", "stage", "envelope", "prior_results"]
-        assert asyncio.iscoroutinefunction(BardHandler.handle)
+        assert inspect.iscoroutinefunction(BardHandler.handle)
 
     def test_handle_never_mutates_input_envelope(
         self,

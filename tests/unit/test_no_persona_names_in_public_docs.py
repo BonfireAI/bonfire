@@ -205,24 +205,25 @@ _ALLOWLIST: frozenset[tuple[str, int, str]] = frozenset(
         # (the [1.0.3] block went in). Text unchanged.
         # Trust-roots forward-port: CHANGELOG shifted 731/733/734/751 -> 742/744/745/762 (the
         # 1.1.0 entry went in above); 1.2.0 dev line -> 745/747/748/765. Text unchanged.
+        # Jinja2 floor entry: CHANGELOG shifted 745/747/748/765 -> 755/757/758/775. Text unchanged.
         (
             "CHANGELOG.md",
-            745,
+            755,
             "predecessor persona (Passelewe, the Chamberlain) was retired; the",
         ),
         (
             "CHANGELOG.md",
-            747,
+            757,
             "`docs/_lore/passelewe.md`. The persona builtins directory",
         ),
         (
             "CHANGELOG.md",
-            748,
+            758,
             "`src/bonfire/persona/builtins/passelewe/` was deleted; a new",
         ),
         (
             "CHANGELOG.md",
-            765,
+            775,
             'to ban `"passelewe"` in src/ (the predecessor persona is gone, so',
         ),
         # --- CLAUDE.md — constellation-pointer breadcrumbs --------------

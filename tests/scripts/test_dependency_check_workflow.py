@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -183,6 +185,37 @@ def test_report_keeps_one_issue_and_checks_nothing_out(workflow: dict[Any, Any])
     for command in ("gh issue list", "gh issue comment", "gh issue create"):
         assert command in runs
     assert not any("uses" in step for step in report["steps"])
+
+
+@pytest.mark.parametrize(("open_issue", "action"), [("41", "comment"), ("", "create")])
+def test_report_updates_the_open_issue_or_opens_one(
+    workflow: dict[Any, Any], tmp_path: Path, open_issue: str, action: str
+) -> None:
+    """Run the step itself, with a fake ``gh`` that records its arguments."""
+    (step,) = workflow["jobs"]["report"]["steps"]
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/usr/bin/env bash\n(IFS=$\'\\t\'; echo "$*") >> "$CALLS"\n'
+        'if [ "$2" = list ]; then echo "$OPEN_ISSUE"; fi\n'
+    )
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = os.environ | {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "CALLS": str(calls),
+        "OPEN_ISSUE": open_issue,
+        "TITLE": step["env"]["TITLE"],
+        "RUN_URL": "https://example.test/run/7",
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True, timeout=10)
+    lookup, answer = [line.split("\t") for line in calls.read_text().splitlines()]
+    assert lookup[:2] == ["issue", "list"]
+    # ``--app github-actions`` finds nothing, so every failure would open a new issue.
+    assert lookup[lookup.index("--author") + 1] == "github-actions[bot]"
+    assert "--app" not in lookup
+    target = [open_issue] if open_issue else ["--title", "Weekly dependency check failed"]
+    assert answer[: 2 + len(target)] == ["issue", action, *target]
+    assert "https://example.test/run/7" in answer[-1]
 
 
 def test_no_failure_is_hidden_and_no_secret_is_used(workflow: dict[Any, Any]) -> None:

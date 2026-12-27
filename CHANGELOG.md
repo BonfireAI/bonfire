@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The minimum Jinja version is now 3.1.6 (it was 3.0). Prompt templates
+  render in Jinja's sandbox, and older versions have known sandbox
+  breakouts:
+  [GHSA-q2x7-8rv6-6q7h](https://github.com/advisories/GHSA-q2x7-8rv6-6q7h),
+  [GHSA-gmj6-6f8f-6699](https://github.com/advisories/GHSA-gmj6-6f8f-6699) and
+  [GHSA-cpwx-vrp4-4pq7](https://github.com/advisories/GHSA-cpwx-vrp4-4pq7).
+  Upgrading Bonfire now also upgrades an older Jinja.
+
 ## [1.1.0] — 2026-11-20
 
 ### Security

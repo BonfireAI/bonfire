@@ -31,7 +31,6 @@ public v0.1 idiom in ``test_engine_init.py`` / ``test_prompt_compiler.py``.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import json
 import subprocess
@@ -714,7 +713,7 @@ class TestInterfaceParity:
                     continue
                 attr = getattr(cls, name)
                 if callable(attr) and not isinstance(attr, type):
-                    assert asyncio.iscoroutinefunction(attr), f"{cls.__name__}.{name} is not async"
+                    assert inspect.iscoroutinefunction(attr), f"{cls.__name__}.{name} is not async"
 
 
 # ---------------------------------------------------------------------------

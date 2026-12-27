@@ -10,6 +10,7 @@ Locks Sage D5 (factory returns independent closures) and Scout-1/338 §7
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 import pytest
@@ -282,7 +283,7 @@ class TestHookIsAsync:
         from bonfire.dispatch.security_hooks import SecurityHooksConfig, build_preexec_hook
 
         hook = build_preexec_hook(SecurityHooksConfig())
-        assert asyncio.iscoroutinefunction(hook)
+        assert inspect.iscoroutinefunction(hook)
 
     @pytest.mark.asyncio
     async def test_hook_returns_awaitable(self):

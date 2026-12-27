@@ -201,7 +201,7 @@ def test_load_settings_invalid_env_var_warns_and_defaults(
 @pytest.mark.parametrize(
     "exc_factory,label",
     [
-        (lambda: tomllib.TOMLDecodeError("toml decode boom"), "toml-decode"),
+        (lambda: tomllib.TOMLDecodeError("toml decode boom", "", 0), "toml-decode"),
         (_make_validation_error, "validation-error"),
         (lambda: OSError("io boom"), "os-error"),
     ],

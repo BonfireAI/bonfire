@@ -1000,7 +1000,7 @@ class TestIdentitySealInvariants:
         sig = inspect.signature(WizardHandler.handle)
         params = list(sig.parameters.keys())
         assert params == ["self", "stage", "envelope", "prior_results"]
-        assert asyncio.iscoroutinefunction(WizardHandler.handle)
+        assert inspect.iscoroutinefunction(WizardHandler.handle)
 
     @pytest.mark.asyncio
     async def test_handle_returns_envelope(self) -> None:

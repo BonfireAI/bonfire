@@ -12,7 +12,6 @@ Event emission edges live in test_security_hooks_event.py.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 
 import pytest
@@ -95,7 +94,7 @@ class TestBuildPreexecHookSignature:
 class TestReturnedHookShape:
     def test_returns_coroutine_function(self):
         hook = build_preexec_hook(SecurityHooksConfig())
-        assert asyncio.iscoroutinefunction(hook), (
+        assert inspect.iscoroutinefunction(hook), (
             "build_preexec_hook must return an async def callable. "
             "Plain def raises at SDK dispatch time."
         )

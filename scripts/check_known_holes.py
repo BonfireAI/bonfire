@@ -83,13 +83,14 @@ def fetch(url: str, body: dict | None) -> object:
     headers = {"Accept": "application/json", "User-Agent": "check-known-holes"}
     if data is not None:
         headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, headers=headers)
+    # Both hosts are https constants of this file, never user input.
+    request = urllib.request.Request(url, data=data, headers=headers)  # noqa: S310
     token = os.environ.get("GITHUB_TOKEN")
     if token and urllib.parse.urlsplit(url).netloc == _GITHUB_HOST:
         # Unredirected: a redirect must not carry the token to another host.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:  # noqa: S310
             return json.load(response)
     except (OSError, http.client.HTTPException, ValueError) as error:
         raise _lookup_failed(f"{url}: {error}") from error

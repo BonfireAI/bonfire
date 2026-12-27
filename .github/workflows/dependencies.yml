@@ -86,8 +86,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TITLE: Weekly dependency check failed
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # --app: only our own issue counts, not one that somebody else gave this title.
         run: |
-          number="$(gh issue list --state open --limit 1000 --json number,title \
+          number="$(gh issue list --app github-actions --state open --limit 1000 --json number,title \
             --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')"
           if [ -n "$number" ]; then
             gh issue comment "$number" --body "Failed again: $RUN_URL"

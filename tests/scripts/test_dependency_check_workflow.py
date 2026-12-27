@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 import sys
@@ -45,6 +46,26 @@ def _walk(node: Any) -> Iterator[tuple[Any, Any]]:
             yield from _walk(value)
 
 
+def _value(node: ast.expr, names: dict[str, Any]) -> Any:
+    """The value of a parsed condition; as deep as the condition, and no other syntax."""
+    match node:
+        case ast.Constant(value=value):
+            return value
+        case ast.Name(id=name):
+            return names[name]
+        case ast.Call(func=ast.Name(id=name), args=args):
+            return names[name](*(_value(arg, names) for arg in args))
+        case ast.UnaryOp(op=ast.Not(), operand=operand):
+            return not _value(operand, names)
+        case ast.BoolOp(op=op, values=values):
+            combine = all if isinstance(op, ast.And) else any
+            return combine([_value(value, names) for value in values])
+        case ast.Compare(left=left, ops=[ast.Eq() | ast.NotEq() as op], comparators=[right]):
+            equal = _value(left, names) == _value(right, names)
+            return equal is isinstance(op, ast.Eq)
+    raise AssertionError(f"unsupported syntax in the condition: {ast.dump(node)}")
+
+
 def _would_run(condition: str, event: str, suite: str, holes: str) -> bool:
     """Evaluate a job ``if`` as GitHub does, for the results of the two needed jobs."""
     results = [suite, holes]
@@ -73,8 +94,7 @@ def _would_run(condition: str, event: str, suite: str, holes: str) -> bool:
         "success": lambda: succeeded,
         "cancelled": lambda: False,
     }
-    # The text comes from this repository's own workflow file, never from outside.
-    return bool(eval(text.strip(), {"__builtins__": {}}, names))
+    return bool(_value(ast.parse(text.strip(), mode="eval").body, names))
 
 
 def test_runs_weekly_by_hand_and_on_its_own_changes(workflow: dict[Any, Any]) -> None:

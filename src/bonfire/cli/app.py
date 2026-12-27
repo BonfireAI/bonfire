@@ -21,7 +21,6 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-import click
 import typer
 from typer.core import TyperGroup
 
@@ -29,6 +28,9 @@ from bonfire import __version__
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    # Annotations only: newer Typer no longer installs click.
+    import click
 
 
 def _version_callback(value: bool) -> None:
